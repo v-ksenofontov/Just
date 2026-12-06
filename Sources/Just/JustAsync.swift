@@ -8,32 +8,43 @@
 
 import Foundation
 
-@available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
-actor HTTPResultWrapper {
-    var httpResult: HTTPResult?
-    private(set) var isCancelled = false
-    
-    func setHttpResult(_ httpResult: HTTPResult?) {
-        self.httpResult = httpResult
+/// Cancellation of an `async` request's task: the task appears after the request starts, cancellation may come
+/// earlier - then the task is cancelled as soon as it appears. Synchronous, under a lock (previously an actor and two
+/// unstructured `Task`s per request, with no ordering guarantee).
+final class RequestCancellation: Sendable {
+    private let state = Locked<(task: URLSessionTask?, isCancelled: Bool)>((nil, false))
+
+    var isCancelled: Bool {
+        state.withLock { $0.isCancelled }
+    }
+
+    func setTask(_ task: URLSessionTask?) {
+        let isCancelled = state.withLock { state in
+            state.task = task
+            return state.isCancelled
+        }
         if isCancelled {
-            httpResult?.cancel()
+            task?.cancel()
         }
     }
-    
+
     func cancel() {
-        isCancelled = true
-        httpResult?.cancel()
+        let task = state.withLock { state in
+            state.isCancelled = true
+            return state.task
+        }
+        task?.cancel()
     }
 }
 
-@available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
 public extension JustAdaptor {
+    @concurrent
     func request(
         _ method: HTTPMethod,
         url: URLComponentsConvertible,
-        params: [String: Any],
-        data: [String: Any],
-        json: Any?,
+        params: [String: any Sendable],
+        data: [String: any Sendable],
+        json: (any Sendable)?,
         headers: [String: String],
         files: [String: HTTPFile],
         auth: Credentials?,
@@ -43,10 +54,17 @@ public extension JustAdaptor {
         urlQuery: String?,
         requestBody: Data?,
         asyncProgressHandler: TaskProgressHandler?
-    ) async throws -> HTTPResult {
-        let httpResultWrapper = HTTPResultWrapper()
+    ) async throws -> sending HTTPResult {
+        let cancellation = RequestCancellation()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
+                // cancelled before start: no request at all
+                guard !cancellation.isCancelled else {
+                    continuation.resume(returning: HTTPResult(
+                        data: nil, response: nil, error: URLError(.cancelled), task: nil
+                    ))
+                    return
+                }
                 let httpResult = request(
                     method,
                     url: url,
@@ -66,27 +84,22 @@ public extension JustAdaptor {
                         continuation.resume(returning: $0)
                     }
                 )
-                Task {
-                    await httpResultWrapper.setHttpResult(httpResult)
-                }
+                cancellation.setTask(httpResult.task)
             }
         } onCancel: {
-            Task {
-                await httpResultWrapper.cancel()
-            }
+            cancellation.cancel()
         }
     }
 }
 
-@available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
 extension JustOf {
     @discardableResult
     public func request(
         _ method: HTTPMethod,
         url: URLComponentsConvertible,
-        params: [String: Any] = [:],
-        data: [String: Any] = [:],
-        json: Any? = nil,
+        params: [String: any Sendable] = [:],
+        data: [String: any Sendable] = [:],
+        json: (any Sendable)? = nil,
         headers: [String: String] = [:],
         files: [String: HTTPFile] = [:],
         auth: (String, String)? = nil,
@@ -119,9 +132,9 @@ extension JustOf {
     @discardableResult
     public func delete(
         _ url: URLComponentsConvertible,
-        params: [String: Any] = [:],
-        data: [String: Any] = [:],
-        json: Any? = nil,
+        params: [String: any Sendable] = [:],
+        data: [String: any Sendable] = [:],
+        json: (any Sendable)? = nil,
         headers: [String: String] = [:],
         files: [String: HTTPFile] = [:],
         auth: (String, String)? = nil,
@@ -154,9 +167,9 @@ extension JustOf {
     @discardableResult
     public func get(
         _ url: URLComponentsConvertible,
-        params: [String: Any] = [:],
-        data: [String: Any] = [:],
-        json: Any? = nil,
+        params: [String: any Sendable] = [:],
+        data: [String: any Sendable] = [:],
+        json: (any Sendable)? = nil,
         headers: [String: String] = [:],
         files: [String: HTTPFile] = [:],
         auth: (String, String)? = nil,
@@ -189,9 +202,9 @@ extension JustOf {
     @discardableResult
     public func head(
         _ url: URLComponentsConvertible,
-        params: [String: Any] = [:],
-        data: [String: Any] = [:],
-        json: Any? = nil,
+        params: [String: any Sendable] = [:],
+        data: [String: any Sendable] = [:],
+        json: (any Sendable)? = nil,
         headers: [String: String] = [:],
         files: [String: HTTPFile] = [:],
         auth: (String, String)? = nil,
@@ -224,9 +237,9 @@ extension JustOf {
     @discardableResult
     public func options(
         _ url: URLComponentsConvertible,
-        params: [String: Any] = [:],
-        data: [String: Any] = [:],
-        json: Any? = nil,
+        params: [String: any Sendable] = [:],
+        data: [String: any Sendable] = [:],
+        json: (any Sendable)? = nil,
         headers: [String: String] = [:],
         files: [String: HTTPFile] = [:],
         auth: (String, String)? = nil,
@@ -259,9 +272,9 @@ extension JustOf {
     @discardableResult
     public func patch(
         _ url: URLComponentsConvertible,
-        params: [String: Any] = [:],
-        data: [String: Any] = [:],
-        json: Any? = nil,
+        params: [String: any Sendable] = [:],
+        data: [String: any Sendable] = [:],
+        json: (any Sendable)? = nil,
         headers: [String: String] = [:],
         files: [String: HTTPFile] = [:],
         auth: (String, String)? = nil,
@@ -294,9 +307,9 @@ extension JustOf {
     @discardableResult
     public func post(
         _ url: URLComponentsConvertible,
-        params: [String: Any] = [:],
-        data: [String: Any] = [:],
-        json: Any? = nil,
+        params: [String: any Sendable] = [:],
+        data: [String: any Sendable] = [:],
+        json: (any Sendable)? = nil,
         headers: [String: String] = [:],
         files: [String: HTTPFile] = [:],
         auth: (String, String)? = nil,
@@ -329,9 +342,9 @@ extension JustOf {
     @discardableResult
     public func put(
         _ url: URLComponentsConvertible,
-        params: [String: Any] = [:],
-        data: [String: Any] = [:],
-        json: Any? = nil,
+        params: [String: any Sendable] = [:],
+        data: [String: any Sendable] = [:],
+        json: (any Sendable)? = nil,
         headers: [String: String] = [:],
         files: [String: HTTPFile] = [:],
         auth: (String, String)? = nil,

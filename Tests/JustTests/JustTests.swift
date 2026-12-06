@@ -1,385 +1,226 @@
-import XCTest
+import Foundation
+import Testing
 import Just
+import os
 
-final class JustQueryStringTests: XCTestCase {
-  func testDownloadingFileWithProgress() {
-    var count = 0
-    let expectation = self.expectation(description: "download a large file")
-    _ = Just.get("http://www.math.mcgill.ca/triples/Barr-Wells-ctcs.pdf", 
-      asyncProgressHandler: { p in count += 1 })
-    { _ in
-      expectation.fulfill()
-    }
-    waitForExpectations(timeout: 10) { error in
-      if let _ = error {
-        XCTFail("downloading error")
-      } else {
-        XCTAssert(count > 0)
-      }
-    }
+@Suite(.tags(.network), .requiresNetwork)
+struct JustQueryStringTests {
+  @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *) // OSAllocatedUnfairLock
+  @Test func `Downloading a file reports progress`() async throws {
+    let count = OSAllocatedUnfairLock(initialState: 0)
+    let r = try await Just.get("http://www.math.mcgill.ca/triples/Barr-Wells-ctcs.pdf",
+      timeout: 30,
+      asyncProgressHandler: { _ in count.withLock { $0 += 1 } })
+    #expect(r.ok)
+    #expect(count.withLock { $0 } > 0)
   }
 
-  func testSendSimpleQueryStringWithGet() {
+  @Test func `Send simple query string with GET`() throws {
     let r = Just.get("http://httpbin.org/get", params: ["a": 1])
-    XCTAssert(r.json != nil)
-    if let jsonData = r.json as? [String: Any] {
-      XCTAssert(jsonData["args"] != nil)
-      if let args = jsonData["args"] as? [String: String] {
-        XCTAssertEqual(args, ["a": "1"])
-      }
-    }
+    let jsonData = try #require(r.json as? [String: Any])
+    let args = try #require(jsonData["args"] as? [String: String])
+    #expect(args == ["a": "1"])
   }
 
-  func testSendCompoundQueryStringWithGet() {
+  @Test func `Send compound query string with GET`() throws {
     let r = Just.get("http://httpbin.org/get", params: ["a": [1, 2]])
-    guard let json = r.json as? [String: Any] else {
-      XCTFail()
-      return
-    }
-    guard let args = json["args"] as? [String: Any] else {
-      XCTFail()
-      return
-    }
-    guard let array = args["a"] as? [String] else {
-      XCTFail()
-      return
-    }
-    XCTAssertEqual(array, ["1", "2"])
+    let json = try #require(r.json as? [String: Any])
+    let args = try #require(json["args"] as? [String: Any])
+    let array = try #require(args["a"] as? [String])
+    #expect(array == ["1", "2"])
   }
 
-  func testSendSimpleQueryStringWithPost() {
+  @Test func `Send simple query string with POST`() throws {
     let r = Just.post("http://httpbin.org/post", params: ["a": 1])
-    XCTAssert(r.json != nil)
-    if let jsonData = r.json as? [String: Any] {
-      XCTAssert(jsonData["args"] != nil)
-      if let args = jsonData["args"] as? [String: String] {
-        XCTAssertEqual(args, ["a": "1"])
-      }
-    }
+    let jsonData = try #require(r.json as? [String: Any])
+    let args = try #require(jsonData["args"] as? [String: String])
+    #expect(args == ["a": "1"])
   }
 
-  func testSendCompoundQueryStringWithPost() {
+  @Test func `Send compound query string with POST`() throws {
     let r = Just.post("http://httpbin.org/post", params: ["a": [1, 2]])
-    guard let json = r.json as? [String: Any] else {
-      XCTFail()
-      return
-    }
-    guard let args = json["args"] as? [String: Any] else {
-      XCTFail()
-      return
-    }
-    guard let array = args["a"] as? [String] else {
-      XCTFail()
-      return
-    }
-    XCTAssertEqual(array, ["1", "2"])
+    let json = try #require(r.json as? [String: Any])
+    let args = try #require(json["args"] as? [String: Any])
+    let array = try #require(args["a"] as? [String])
+    #expect(array == ["1", "2"])
   }
 }
 
 
-final class JustSimpleRequestTests: XCTestCase {
-  func testSimpleRequestWithDifferentMethods() {
-    var r = Just.delete("http://httpbin.org/delete")
-    XCTAssertTrue(r.ok)
-    XCTAssertEqual(r.request?.httpMethod, "DELETE")
-
-    r = Just.get("http://httpbin.org/get")
-    XCTAssertTrue(r.ok)
-    XCTAssertEqual(r.request?.httpMethod, "GET")
-
-    r = Just.head("http://httpbin.org/get")
-    XCTAssertTrue(r.ok)
-    XCTAssertEqual(r.request?.httpMethod, "HEAD")
-
-    r = Just.options("http://httpbin.org")
-    XCTAssertTrue(r.ok)
-    XCTAssertEqual(r.request?.httpMethod, "OPTIONS")
-
-    r = Just.patch("http://httpbin.org/patch")
-    XCTAssertTrue(r.ok)
-    XCTAssertEqual(r.request?.httpMethod, "PATCH")
-
-    r = Just.post("http://httpbin.org/post")
-    XCTAssertTrue(r.ok)
-    XCTAssertEqual(r.request?.httpMethod, "POST")
-
-    r = Just.put("http://httpbin.org/put")
-    XCTAssertTrue(r.ok)
-    XCTAssertEqual(r.request?.httpMethod, "PUT")
+@Suite(.tags(.network), .requiresNetwork)
+struct JustSimpleRequestTests {
+  @Test(arguments: [
+    (HTTPMethod.delete, "http://httpbin.org/delete"),
+    (.get, "http://httpbin.org/get"),
+    (.head, "http://httpbin.org/get"),
+    (.options, "http://httpbin.org"),
+    (.patch, "http://httpbin.org/patch"),
+    (.post, "http://httpbin.org/post"),
+    (.put, "http://httpbin.org/put"),
+  ])
+  func `Simple request with different methods`(method: HTTPMethod, url: String) {
+    let r = Just.request(method, url: url)
+    #expect(r.ok)
+    #expect(r.request?.httpMethod == method.rawValue)
   }
 }
 
-final class JustSendURLQueryAsHTTPBody: XCTestCase {
-  func testAddFormHeaderWhenBodyIsInURLFormat() {
+@Suite(.tags(.network), .requiresNetwork)
+struct JustSendURLQueryAsHTTPBody {
+  @Test func `Add form header when body is in URL format`() throws {
     let r = Just.post("http://httpbin.org/post", data: ["a": 1])
-    XCTAssertNotNil(r.json)
-    if let jsonData = r.json as? [String: Any] {
-      XCTAssertNotNil(jsonData["headers"])
-      if let headers = jsonData["headers"] as? [String: String] {
-        XCTAssertNotNil(headers["Content-Type"])
-        if let contentType = headers["Content-Type"] {
-          XCTAssertEqual(contentType, "application/x-www-form-urlencoded")
-        }
-      }
-    }
+    let jsonData = try #require(r.json as? [String: Any])
+    let headers = try #require(jsonData["headers"] as? [String: String])
+    #expect(headers["Content-Type"] == "application/x-www-form-urlencoded")
   }
 
-  func testSendSimpleFormURLQueryByDemand() {
+  @Test func `Send simple form URL query by demand`() throws {
     let r = Just.post("http://httpbin.org/post", data: ["a": 1])
-    XCTAssertNotNil(r.json)
-    if let jsonData = r.json as? [String: Any] {
-      XCTAssertNotNil(jsonData["form"])
-      if let form = jsonData["form"] as? [String: String] {
-        XCTAssertEqual(form, ["a": "1"])
-      }
-    }
+    let jsonData = try #require(r.json as? [String: Any])
+    let form = try #require(jsonData["form"] as? [String: String])
+    #expect(form == ["a": "1"])
   }
 
-  func testSendCompoundFormURLQueryByDemand() {
+  @Test func `Send compound form URL query by demand`() throws {
     let r = Just.post("http://httpbin.org/post", data: ["a": [1, 2]])
-    guard let json = r.json as? [String: Any] else {
-      XCTFail()
-      return
-    }
-    guard let form = json["form"] as? [String: [String]] else {
-      XCTFail()
-      return
-    }
-    guard let array = form["a"] else {
-      XCTFail()
-      return
-    }
-    XCTAssertEqual(array, ["1", "2"])
-
+    let json = try #require(r.json as? [String: Any])
+    let form = try #require(json["form"] as? [String: [String]])
+    let array = try #require(form["a"])
+    #expect(array == ["1", "2"])
   }
 }
 
-final class JustRedirections: XCTestCase {
-  func testRedirectByDefault() {
+@Suite(.tags(.network), .requiresNetwork)
+struct JustRedirections {
+  @Test func `Redirect by default`() {
     let r = Just.get("http://httpbin.org/redirect/2")
-    XCTAssertNotEqual(r.statusCode, 302)
-    XCTAssertEqual(r.statusCode, 200)
+    #expect(r.statusCode != 302)
+    #expect(r.statusCode == 200)
   }
 
-  func testRedirectByDemand() {
+  @Test func `Redirect by demand`() {
     let r = Just.get("http://httpbin.org/redirect/2", allowRedirects: true)
-    XCTAssertNotEqual(r.statusCode, 302)
-    XCTAssertEqual(r.statusCode, 200)
-    XCTAssertFalse(r.isRedirect)
-    XCTAssertFalse(r.isPermanentRedirect)
+    #expect(r.statusCode != 302)
+    #expect(r.statusCode == 200)
+    #expect(!r.isRedirect)
+    #expect(!r.isPermanentRedirect)
   }
 
-  func testNoRedirectByDemand() {
+  @Test func `No redirect by demand`() {
     let r = Just.get("http://httpbin.org/redirect/2", allowRedirects: false)
-    XCTAssertNotEqual(r.statusCode, 200)
-    XCTAssertEqual(r.statusCode, 302)
-    XCTAssertTrue(r.isRedirect)
-    XCTAssertFalse(r.isPermanentRedirect)
+    #expect(r.statusCode != 200)
+    #expect(r.statusCode == 302)
+    #expect(r.isRedirect)
+    #expect(!r.isPermanentRedirect)
   }
 
-  func testPermanantRedirect() {
+  @Test func `Permanent redirect`() {
     var r = Just.get("http://httpbin.org/status/302", allowRedirects: false)
-    XCTAssertTrue(r.isRedirect)
-    XCTAssertFalse(r.isPermanentRedirect)
+    #expect(r.isRedirect)
+    #expect(!r.isPermanentRedirect)
 
     r = Just.get("http://httpbin.org/status/301", allowRedirects: false)
-    XCTAssertTrue(r.isRedirect)
-    XCTAssertTrue(r.isPermanentRedirect)
+    #expect(r.isRedirect)
+    #expect(r.isPermanentRedirect)
   }
 }
 
-final class JustSendingJSON: XCTestCase {
-  func testNoJSONHeaderIfNoJSONIsSupplied() {
+@Suite(.tags(.network), .requiresNetwork)
+struct JustSendingJSON {
+  @Test func `No JSON header if no JSON is supplied`() throws {
     let r = Just.post("http://httpbin.org/post", data: ["A": "a"])
-    XCTAssertNotNil(r.json)
-    if let jsonData = r.json as? [String: Any] {
-      XCTAssertNotNil(jsonData["headers"])
-      if let headers = jsonData["headers"] as? [String : String] {
-        XCTAssertNotNil(headers["Content-Type"])
-        if let contentType = headers["Content-Type"] {
-          XCTAssertNotEqual(contentType, "application/json")
-        }
-      }
-    }
+    let jsonData = try #require(r.json as? [String: Any])
+    let headers = try #require(jsonData["headers"] as? [String : String])
+    let contentType = try #require(headers["Content-Type"])
+    #expect(contentType != "application/json")
   }
 
-  func testShouldAddJSONHeaderForEvenEmptyJSONArgument() {
+  @Test func `Should add JSON header for even empty JSON argument`() throws {
     let r = Just.post("http://httpbin.org/post", json: [: ])
-    XCTAssertNotNil(r.json)
-    if let jsonData = r.json as? [String: Any] {
-      XCTAssertNotNil(jsonData["headers"])
-      if let headers = jsonData["headers"] as? [String : String] {
-        XCTAssertNotNil(headers["Content-Type"])
-        if let contentType = headers["Content-Type"] {
-          XCTAssertEqual(contentType, "application/json")
-        }
-      }
-    }
+    let jsonData = try #require(r.json as? [String: Any])
+    let headers = try #require(jsonData["headers"] as? [String : String])
+    #expect(headers["Content-Type"] == "application/json")
   }
 
-  func testSendingFlatJSONData() {
+  @Test func `Sending flat JSON data`() throws {
     let r = Just.post("http://httpbin.org/post", json: ["a": 1])
-    XCTAssertNotNil(r.json)
-    if let data = r.json as? [String: Any] {
-      XCTAssertNotNil(data["json"])
-      if let JSONInData = data["json"] as? [String: Int] {
-        XCTAssertEqual(JSONInData, ["a": 1])
-      }
-    }
+    let data = try #require(r.json as? [String: Any])
+    let JSONInData = try #require(data["json"] as? [String: Int])
+    #expect(JSONInData == ["a": 1])
   }
 
-  func testSendingNestedJSONData() {
+  @Test func `Sending nested JSON data`() throws {
     let r = Just.post("http://httpbin.org/post", json: ["a": [1, "b"]])
-    XCTAssertNotNil(r.json)
-    guard let json = r.json as? [String: Any] else {
-      XCTFail()
-      return
-    }
-    guard let dict = json["json"] as? [String: [Any]] else {
-      XCTFail()
-      return
-    }
-    guard let array = dict["a"] else {
-      XCTFail()
-      return
-    }
-    XCTAssertEqual(array.count, 2)
-    guard let v0 = array[0] as? Int, let v1 = array[1] as? String else {
-      XCTFail()
-      return
-    }
-    XCTAssertEqual(v0, 1)
-    XCTAssertEqual(v1, "b")
+    let json = try #require(r.json as? [String: Any])
+    let dict = try #require(json["json"] as? [String: [Any]])
+    let array = try #require(dict["a"])
+    try #require(array.count == 2)
+    #expect(array[0] as? Int == 1)
+    #expect(array[1] as? String == "b")
   }
 
-  func testJSONArgumentShouldOverrideDataArgument() {
+  @Test func `JSON argument should override data argument`() throws {
     let r = Just.post("http://httpbin.org/post", data: ["b": 2], json: ["a": 1])
-    XCTAssertNotNil(r.json)
-    if let data = r.json as? [String: Any] {
-      XCTAssertNotNil(data["json"])
-      if let JSONInData = data["json"] as? [String: Int] {
-        XCTAssertEqual(JSONInData, ["a": 1])
-        XCTAssertNotEqual(JSONInData, ["b": 2])
-      }
-      XCTAssertNotNil(data["data"])
-      if let dataInData = data["data"] as? [String: Int] {
-        XCTAssertEqual(dataInData, ["a": 1])
-        XCTAssertNotEqual(dataInData, ["b": 2])
-      }
-      XCTAssertNotNil(data["headers"])
-      if let headersInData = data["headers"] as? [String: String] {
-        XCTAssertNotNil(headersInData["Content-Type"])
-        if let contentType = headersInData["Content-Type"] {
-          XCTAssertEqual(contentType, "application/json")
-        }
-      }
-    }
+    let data = try #require(r.json as? [String: Any])
+    let JSONInData = try #require(data["json"] as? [String: Int])
+    #expect(JSONInData == ["a": 1])
+    #expect(JSONInData != ["b": 2])
+    let headersInData = try #require(data["headers"] as? [String: String])
+    #expect(headersInData["Content-Type"] == "application/json")
   }
 }
 
-final class JustSendingFiles: XCTestCase {
+@Suite(.tags(.network), .requiresNetwork)
+struct JustSendingFiles {
   private var elonPhotoURL: URL {
-    let lastPathSegmentLength = #file.split(separator: "/").last!.count
-    let parentLength = #file.count - lastPathSegmentLength
-    let elonPhotoPath = String(#file.prefix(parentLength)) + "elon.jpg"
-    return URL(fileURLWithPath: elonPhotoPath)
+    URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("elon.jpg")
   }
 
-  func testNotIncludeMultipartHeaderForEmptyFiles() {
+  @Test func `Not include multipart header for empty files`() throws {
     let r = Just.post("http://httpbin.org/post", files: [: ])
-    XCTAssertNotNil(r.json)
-    if let data = r.json as? [String: Any] {
-      XCTAssertNotNil(data["headers"])
-      if let headersInData = data["headers"] as? [String: String] {
-        if let contentType = headersInData["Content-Type"] {
-          XCTAssertFalse(
-            contentType.hasPrefix("multipart/form-data; boundary="))
-        }
-      }
+    let data = try #require(r.json as? [String: Any])
+    let headersInData = try #require(data["headers"] as? [String: String])
+    if let contentType = headersInData["Content-Type"] {
+      #expect(!contentType.hasPrefix("multipart/form-data; boundary="))
     }
   }
 
-  func testSendingAFileSpecifiedByURLWithoutMimetype() {
+  @Test func `Sending a file specified by URL without mimetype`() throws {
     let r = Just.post("http://httpbin.org/post",
                       files: ["elon": .url(elonPhotoURL, nil)])
-    XCTAssertNotNil(r.json)
-    if let data = r.json as? [String: Any] {
-      XCTAssertNotNil(data["files"])
-      if let files = data["files"] as? [String: String] {
-        XCTAssertNotNil(files["elon"])
-      }
-    }
+    let data = try #require(r.json as? [String: Any])
+    let files = try #require(data["files"] as? [String: String])
+    #expect(files["elon"] != nil)
   }
 
-  func testSendingAFileSpecifiedByURLWithMimetype() {
-      let r = Just.post("http://httpbin.org/post",
-                        files: ["elon": .url(elonPhotoURL, "image/jpeg")])
-      XCTAssertNotNil(r.json)
-      if let data = r.json as? [String: Any] {
-        XCTAssertNotNil(data["files"])
-        if let files = data["files"] as? [String: String] {
-          XCTAssertNotNil(files["elon"])
-        }
-      }
-  }
-
-  func testSendingAFileSpecifiedByDataWithoutMimetype() {
-    if let dataToSend = "haha not really".data(using: String.Encoding.utf8) {
-      let r = Just.post("http://httpbin.org/post",
-        files: ["elon": .data("JustTests.swift", dataToSend, nil)])
-      XCTAssertNotNil(r.json)
-      if let data = r.json as? [String: Any] {
-        XCTAssertNotNil(data["files"])
-        if let files = data["files"] as? [String: String] {
-          XCTAssertNotNil(files["elon"])
-        }
-      }
-    } else {
-      XCTFail("can't encode text as data")
-    }
-  }
-
-  func testSendingAFileSpecifiedByDataWithMimetype() {
-    if let dataToSend = "haha not really".data(using: String.Encoding.utf8) {
-      let r = Just.post("http://httpbin.org/post",
-        files: ["elon": .data("JustTests.swift", dataToSend, "text/plain")])
-      XCTAssertNotNil(r.json)
-      if let data = r.json as? [String: Any] {
-        XCTAssertNotNil(data["files"])
-        if let files = data["files"] as? [String: String] {
-          XCTAssertNotNil(files["elon"])
-        }
-      }
-    } else {
-      XCTFail("can't encode text as data")
-    }
-  }
-
-  func testSendAFileSpecifiedByTextWithoutMimetype() {
+  @Test func `Sending a file specified by URL with mimetype`() throws {
     let r = Just.post("http://httpbin.org/post",
-      files: ["test": .text("JustTests.swift", "haha not really", nil)])
-    XCTAssertNotNil(r.json)
-    if let data = r.json as? [String: Any] {
-      XCTAssertNotNil(data["files"])
-      if let files = data["files"] as? [String: String] {
-        XCTAssertNotNil(files["test"])
-      }
-    }
+                      files: ["elon": .url(elonPhotoURL, "image/jpeg")])
+    let data = try #require(r.json as? [String: Any])
+    let files = try #require(data["files"] as? [String: String])
+    #expect(files["elon"] != nil)
   }
 
-  func testSendAFileSpecifiedByTextWithMimetype() {
+  @Test(arguments: [nil, "text/plain"] as [String?])
+  func `Sending a file specified by data`(mimetype: String?) throws {
+    let dataToSend = Data("haha not really".utf8)
     let r = Just.post("http://httpbin.org/post",
-      files: ["test": .text("JustTests.swift", "haha not really", "text/plain")])
-    XCTAssertNotNil(r.json)
-    if let data = r.json as? [String: Any] {
-      XCTAssertNotNil(data["files"])
-      if let files = data["files"] as? [String: String] {
-        XCTAssertNotNil(files["test"])
-      }
-    }
+      files: ["elon": .data("JustTests.swift", dataToSend, mimetype)])
+    let data = try #require(r.json as? [String: Any])
+    let files = try #require(data["files"] as? [String: String])
+    #expect(files["elon"] != nil)
   }
 
-  func testSendingMultipleFilesSpecifiedTheSameWay() {
+  @Test(arguments: [nil, "text/plain"] as [String?])
+  func `Send a file specified by text`(mimetype: String?) throws {
+    let r = Just.post("http://httpbin.org/post",
+      files: ["test": .text("JustTests.swift", "haha not really", mimetype)])
+    let data = try #require(r.json as? [String: Any])
+    let files = try #require(data["files"] as? [String: String])
+    #expect(files["test"] != nil)
+  }
+
+  @Test func `Sending multiple files specified the same way`() throws {
     let r = Just.post(
       "http://httpbin.org/post",
       files: [
@@ -388,352 +229,262 @@ final class JustSendingFiles: XCTestCase {
         "elon3": .text("JustTests.swift", "haha not really", nil),
         ]
     )
-    XCTAssertNotNil(r.json)
-    if let data = r.json as? [String: Any] {
-      XCTAssertNotNil(data["files"])
-      if let files = data["files"] as? [String: String] {
-        XCTAssertNotNil(files["elon1"])
-        XCTAssertNotNil(files["elon2"])
-        XCTAssertNotNil(files["elon3"])
-      }
-    }
+    let data = try #require(r.json as? [String: Any])
+    let files = try #require(data["files"] as? [String: String])
+    #expect(files["elon1"] != nil)
+    #expect(files["elon2"] != nil)
+    #expect(files["elon3"] != nil)
   }
 
-  func testSendingMultipleFilesSpecifiedInDifferentWays() {
-    if let dataToSend = "haha not really".data(using: String.Encoding.utf8) {
-      let r = Just.post(
-        "http://httpbin.org/post",
-        files: [
-          "elon1": .text("JustTests.swift", "haha not really", nil),
-          "elon2": .data("JustTests.swift", dataToSend, nil)
-        ]
-      )
-      XCTAssertNotNil(r.json)
-      if let data = r.json as? [String: Any] {
-        XCTAssertNotNil(data["files"])
-        if let files = data["files"] as? [String: String] {
-          XCTAssertNotNil(files["elon1"])
-          XCTAssertNotNil(files["elon2"])
-        }
-      }
-    } else {
-      XCTFail("can't encode text as data")
-    }
+  @Test func `Sending multiple files specified in different ways`() throws {
+    let dataToSend = Data("haha not really".utf8)
+    let r = Just.post(
+      "http://httpbin.org/post",
+      files: [
+        "elon1": .text("JustTests.swift", "haha not really", nil),
+        "elon2": .data("JustTests.swift", dataToSend, nil)
+      ]
+    )
+    let data = try #require(r.json as? [String: Any])
+    let files = try #require(data["files"] as? [String: String])
+    #expect(files["elon1"] != nil)
+    #expect(files["elon2"] != nil)
   }
 
-  func testSendingAFileAlongWithSomeData() {
+  @Test func `Sending a file along with some data`() throws {
     let r = Just.post(
       "http://httpbin.org/post",
       data: ["a": 1, "b": 2],
       files: ["elon1": .text("JustTests.swift", "haha not really", nil)]
     )
-    XCTAssertNotNil(r.json)
-    if let data = r.json as? [String: Any] {
-      XCTAssertNotNil(data["files"])
-      if let files = data["files"] as? [String: String] {
-        XCTAssertNotNil(files["elon1"])
-      }
-      XCTAssertNotNil(data["form"])
-      if let form = data["form"] as? [String: String] {
-        XCTAssertEqual(form, ["a": "1", "b": "2"])
-      }
-    }
+    let data = try #require(r.json as? [String: Any])
+    let files = try #require(data["files"] as? [String: String])
+    #expect(files["elon1"] != nil)
+    let form = try #require(data["form"] as? [String: String])
+    #expect(form == ["a": "1", "b": "2"])
   }
 
-  func testSendingMultipleFilesWithSomeData() {
-    if let dataToSend = "haha not really".data(using: String.Encoding.utf8) {
-      let r = Just.post(
-        "http://httpbin.org/post",
-        data: ["a": 1, "b": 2],
-        files: [
-          "elon1": .text("JustTests.swift", "haha not really", nil),
-          "elon2": .data("JustTests.swift", dataToSend, nil)
-        ]
-      )
-      XCTAssertNotNil(r.json)
-      if let data = r.json as? [String: Any] {
-        XCTAssertNotNil(data["files"])
-        if let files = data["files"] as? [String: String] {
-          XCTAssertNotNil(files["elon1"])
-          XCTAssertNotNil(files["elon2"])
-        }
-        XCTAssertNotNil(data["form"])
-        if let form = data["form"] as? [String: String] {
-          XCTAssertEqual(form, ["a": "1", "b": "2"])
-        }
-      }
-    } else {
-      XCTFail("can't encode text as data")
-    }
+  @Test func `Sending multiple files with some data`() throws {
+    let dataToSend = Data("haha not really".utf8)
+    let r = Just.post(
+      "http://httpbin.org/post",
+      data: ["a": 1, "b": 2],
+      files: [
+        "elon1": .text("JustTests.swift", "haha not really", nil),
+        "elon2": .data("JustTests.swift", dataToSend, nil)
+      ]
+    )
+    let data = try #require(r.json as? [String: Any])
+    let files = try #require(data["files"] as? [String: String])
+    #expect(files["elon1"] != nil)
+    #expect(files["elon2"] != nil)
+    let form = try #require(data["form"] as? [String: String])
+    #expect(form == ["a": "1", "b": "2"])
   }
 
-  func testSendingFilesOveridesJSON() {
-    if let dataToSend = "haha not really".data(using: String.Encoding.utf8) {
-      let r = Just.post(
-        "http://httpbin.org/post",
-        json: ["a": 1, "b": 2],
-        files: [
-          "elon1": .text("JustTests.swift", "haha not really", nil),
-          "elon2": .data("JustTests.swift", dataToSend, nil)
-        ]
-      )
-      XCTAssertNotNil(r.json)
-      if let data = r.json as? [String: Any] {
-        XCTAssertNotNil(data["json"])
-        XCTAssertTrue(data["json"] is NSNull)
-
-        XCTAssertNotNil(data["files"])
-        if let files = data["files"] as? [String: String] {
-          XCTAssertNotNil(files["elon1"])
-          XCTAssertNotNil(files["elon2"])
-        }
-        XCTAssertNotNil(data["form"])
-        if let form = data["form"] as? [String: String] {
-          XCTAssertEqual(form, [: ])
-        }
-      }
-    } else {
-      XCTFail("can't encode text as data")
-    }
+  @Test func `Sending files overrides JSON`() throws {
+    let dataToSend = Data("haha not really".utf8)
+    let r = Just.post(
+      "http://httpbin.org/post",
+      json: ["a": 1, "b": 2],
+      files: [
+        "elon1": .text("JustTests.swift", "haha not really", nil),
+        "elon2": .data("JustTests.swift", dataToSend, nil)
+      ]
+    )
+    let data = try #require(r.json as? [String: Any])
+    #expect(data["json"] is NSNull)
+    let files = try #require(data["files"] as? [String: String])
+    #expect(files["elon1"] != nil)
+    #expect(files["elon2"] != nil)
+    let form = try #require(data["form"] as? [String: String])
+    #expect(form == [: ])
   }
 }
 
-final class Result: XCTestCase {
-  func testResultShouldContainURLFromResponse() {
+@Suite(.tags(.network), .requiresNetwork)
+struct Result {
+  @Test func `Result should contain URL from response`() {
     let targetURLString = "http://httpbin.org/get"
     let r = Just.get(targetURLString)
-    XCTAssertNotNil(r.url)
-    if let urlString = r.url?.absoluteString {
-      XCTAssertEqual(urlString, targetURLString)
-    }
+    #expect(r.url?.absoluteString == targetURLString)
   }
 
-  func testOkayWithNonErrorStatusCode() {
-    XCTAssertTrue(Just.get("http://httpbin.org/status/200").ok)
-    XCTAssertTrue(Just.get("http://httpbin.org/status/299").ok)
-    XCTAssertTrue(
-      Just.get("http://httpbin.org/status/302", allowRedirects: false).ok)
+  @Test func `OK with non-error status code`() {
+    #expect(Just.get("http://httpbin.org/status/200").ok)
+    #expect(Just.get("http://httpbin.org/status/299").ok)
+    #expect(Just.get("http://httpbin.org/status/302", allowRedirects: false).ok)
   }
 
-  func testNotOkayWith4xxCodes() {
-    XCTAssertFalse(Just.get("http://httpbin.org/status/400").ok)
-    XCTAssertFalse(Just.get("http://httpbin.org/status/401").ok)
-    XCTAssertFalse(Just.get("http://httpbin.org/status/404").ok)
-    XCTAssertFalse(Just.get("http://httpbin.org/status/499").ok)
+  @Test(arguments: [400, 401, 404, 499, 500, 501, 599])
+  func `Not OK with 4xx and 5xx codes`(code: Int) {
+    #expect(!Just.get("http://httpbin.org/status/\(code)").ok)
   }
 
-  func testNotOkayWith5xxCodes() {
-    XCTAssertFalse(Just.get("http://httpbin.org/status/500").ok)
-    XCTAssertFalse(Just.get("http://httpbin.org/status/501").ok)
-    XCTAssertFalse(Just.get("http://httpbin.org/status/599").ok)
-  }
-
-  func testStatusCodeMatching() {
-    XCTAssertEqual(Just.get("http://httpbin.org/status/200").statusCode, 200)
-    XCTAssertEqual(
-      Just.get(
-        "http://httpbin.org/status/302", allowRedirects: false).statusCode,
-      302)
-    XCTAssertEqual(Just.get("http://httpbin.org/status/404").statusCode, 404)
-    XCTAssertEqual(Just.get("http://httpbin.org/status/501").statusCode, 501)
+  @Test(arguments: [200, 302, 404, 501])
+  func `Status code matching`(code: Int) {
+    #expect(Just.get("http://httpbin.org/status/\(code)", allowRedirects: false).statusCode == code)
   }
 }
 
-final class SendingHeader: XCTestCase {
-  func testAcceptingEmptyHeaders() {
-    XCTAssertTrue(Just.get("http://httpbin.org/get", headers: [: ]).ok)
+@Suite(.tags(.network), .requiresNetwork)
+struct SendingHeader {
+  @Test func `Accepting empty headers`() {
+    #expect(Just.get("http://httpbin.org/get", headers: [: ]).ok)
   }
 
-  func testSendingSingleConventionalHeaderAsProvided() {
+  @Test func `Sending single conventional header as provided`() throws {
     let r = Just.get("http://httpbin.org/get",
                      headers: ["Content-Type": "application/json"])
-    XCTAssertNotNil(r.json)
-    if let responseData = r.json as? [String: Any] {
-      XCTAssertNotNil(responseData["headers"])
-      if let receivedHeaders = responseData["headers"] as? [String: String] {
-        XCTAssertEqual(receivedHeaders["Content-Type"], "application/json")
-      }
-    }
+    let responseData = try #require(r.json as? [String: Any])
+    let receivedHeaders = try #require(responseData["headers"] as? [String: String])
+    #expect(receivedHeaders["Content-Type"] == "application/json")
   }
 
-  func testSendingMultipleConventionalHeaderAsProvided() {
+  @Test func `Sending multiple conventional headers as provided`() throws {
     let r = Just.get("http://httpbin.org/get",
       headers: ["Accept-Language": "*", "Content-Type": "application/json"])
-    XCTAssertNotNil(r.json)
-    if let responseData = r.json as? [String: Any] {
-      XCTAssertNotNil(responseData["headers"])
-      if let receivedHeaders = responseData["headers"] as? [String: String] {
-        XCTAssertEqual(receivedHeaders["Content-Type"], "application/json")
-        XCTAssertEqual(receivedHeaders["Accept-Language"], "*")
-      }
-    }
+    let responseData = try #require(r.json as? [String: Any])
+    let receivedHeaders = try #require(responseData["headers"] as? [String: String])
+    #expect(receivedHeaders["Content-Type"] == "application/json")
+    #expect(receivedHeaders["Accept-Language"] == "*")
   }
 
-  func testSendingMultipleUnconventionalHeaderAsProvided() {
+  @Test func `Sending multiple unconventional headers as provided`() throws {
     let r = Just.get("http://httpbin.org/get",
       headers: [
         "Winter-is": "coming",
         "things-know-by-Jon-Snow": "Just42awesome"])
-    XCTAssertNotNil(r.json)
-    if let responseData = r.json as? [String: Any] {
-      XCTAssertNotNil(responseData["headers"])
-      if let receivedHeaders = responseData["headers"] as? [String: String] {
-        XCTAssertEqual(receivedHeaders["Winter-Is"], "coming")
-        XCTAssertEqual(receivedHeaders["Things-Know-By-Jon-Snow"],
-                       "Just42awesome")
-      }
-    }
+    let responseData = try #require(r.json as? [String: Any])
+    let receivedHeaders = try #require(responseData["headers"] as? [String: String])
+    #expect(receivedHeaders["Winter-Is"] == "coming")
+    #expect(receivedHeaders["Things-Know-By-Jon-Snow"] == "Just42awesome")
   }
 }
 
-final class BasicAuthentication: XCTestCase {
-  func testFailingAtAChallengeWhenAuthIsMissing() {
+@Suite(.tags(.network), .requiresNetwork)
+struct BasicAuthentication {
+  @Test func `Failing at a challenge when auth is missing`() {
     let r = Just.get("http://httpbin.org/basic-auth/dan/pass")
-    XCTAssertFalse(r.ok)
+    #expect(!r.ok)
   }
 
-  func testSucceedingWithCorrectAuthInfo() {
+  @Test func `Succeeding with correct auth info`() {
     let username = "dan"
     let password = "password"
     let r = Just.get("http://httpbin.org/basic-auth/\(username)/\(password)",
       auth: (username, password))
-    XCTAssertTrue(r.ok)
+    #expect(r.ok)
   }
 
-  func testFailingWithWrongAuthInfo() {
+  @Test func `Failing with wrong auth info`() {
     let username = "dan"
     let password = "password"
     let r = Just.get("http://httpbin.org/basic-auth/\(username)/\(password)x",
       auth: (username, password))
-    XCTAssertFalse(r.ok)
-    XCTAssertEqual(r.statusCode, 401)
+    #expect(!r.ok)
+    #expect(r.statusCode == 401)
   }
 }
 
-class DigestAuthentication: XCTestCase {
-  func testFailingAtAChallengeWhenAuthIsMissing() {
+@Suite(.tags(.network), .requiresNetwork)
+struct DigestAuthentication {
+  @Test func `Failing at a challenge when auth is missing`() {
     let r = Just.get("http://httpbin.org/digest-auth/auth/dan/pass")
-    XCTAssertFalse(r.ok)
+    #expect(!r.ok)
   }
 
-  func testSucceedingWithCorrectAuthInfo() {
+  @Test func `Succeeding with correct auth info`() {
     let user = "dan"
     let password = "password"
     let r = Just.get("http://httpbin.org/digest-auth/auth/\(user)/\(password)",
       auth: (user, password))
-    XCTAssertTrue(r.ok)
+    #expect(r.ok)
   }
 
-  func testFailingWithWrongAuthInfo() {
+  @Test func `Failing with wrong auth info`() {
     let user = "dan"
     let password = "password"
     let r = Just.get("http://httpbin.org/digest-auth/auth/\(user)/\(password)x",
       auth: (user, password))
-    XCTAssertFalse(r.ok)
-    XCTAssertEqual(r.statusCode, 401)
+    #expect(!r.ok)
+    #expect(r.statusCode == 401)
   }
 }
 
-final class Cookies: XCTestCase {
-  func testCookiesFromResponse() {
+/// Serialized: both tests use the shared cookie storage
+@Suite(.tags(.network), .requiresNetwork, .serialized)
+struct Cookies {
+  @Test func `Cookies from response`() throws {
     let r = Just.get("http://httpbin.org/cookies/set/test/just",
                      allowRedirects: false)
-    XCTAssertFalse(r.cookies.isEmpty)
-    XCTAssertTrue(Array(r.cookies.keys).contains("test"))
-    if let cookie = r.cookies["test"] {
-      XCTAssertEqual(cookie.value, "just")
-    }
+    let cookie = try #require(r.cookies["test"])
+    #expect(cookie.value == "just")
   }
 
-  func testCookiesSpecifiedInRequest() {
+  @Test func `Cookies specified in request`() throws {
     _ = Just.get("http://httpbin.org/cookies/delete?test")
     let r = Just.get("http://httpbin.org/cookies", cookies: ["test": "just"])
 
-    XCTAssertNotNil(r.json)
-    if let jsonData = r.json as? [String: Any] {
-      XCTAssertNotNil(jsonData["cookies"] as? [String: String])
-      if let cookieValue = (jsonData["cookies"] as? [String: String])?["test"] {
-        XCTAssertEqual(cookieValue, "just")
-      }
-    }
+    let jsonData = try #require(r.json as? [String: Any])
+    let cookies = try #require(jsonData["cookies"] as? [String: String])
+    #expect(cookies["test"] == "just")
   }
 }
 
-final class RequestMethods: XCTestCase {
-  func testOPTIONS() {
-    XCTAssertTrue(Just.options("http://httpbin.org/get").ok)
-  }
-
-  func testHEAD() {
-    XCTAssertTrue(Just.head("http://httpbin.org/get").ok)
-  }
-
-  func testGET() {
-    XCTAssertTrue(Just.get("http://httpbin.org/get").ok)
-  }
-
-  func testPOST() {
-    XCTAssertTrue(Just.post("http://httpbin.org/post").ok)
-  }
-
-  func testPUT() {
-    XCTAssertTrue(Just.put("http://httpbin.org/put").ok)
-  }
-
-  func testPATCH() {
-    XCTAssertTrue(Just.patch("http://httpbin.org/patch").ok)
-  }
-
-  func testDELETE() {
-    XCTAssertTrue(Just.delete("http://httpbin.org/delete").ok)
+@Suite(.tags(.network), .requiresNetwork)
+struct RequestMethods {
+  @Test(arguments: [
+    (HTTPMethod.options, "http://httpbin.org/get"),
+    (.head, "http://httpbin.org/get"),
+    (.get, "http://httpbin.org/get"),
+    (.post, "http://httpbin.org/post"),
+    (.put, "http://httpbin.org/put"),
+    (.patch, "http://httpbin.org/patch"),
+    (.delete, "http://httpbin.org/delete"),
+  ])
+  func method(_ method: HTTPMethod, url: String) {
+    #expect(Just.request(method, url: url).ok)
   }
 }
 
-final class Timeout: XCTestCase {
-  func testTimeoutWhenRequestTakesLonger() {
-    XCTAssertFalse(Just.get("http://httpbin.org/delay/10", timeout: 0.2).ok)
+@Suite(.tags(.network), .requiresNetwork)
+struct Timeout {
+  @Test func `Timeout when request takes longer`() {
+    #expect(!Just.get("http://httpbin.org/delay/10", timeout: 0.2).ok)
   }
 
-  func testShouldNotTimeoutWhenResponseComesInSooner() {
-    XCTAssertTrue(Just.get("http://httpbin.org/", timeout: 2).ok)
+  @Test func `Should not timeout when response comes in sooner`() {
+    #expect(Just.get("http://httpbin.org/", timeout: 2).ok)
   }
 }
 
 
-final class LinkHeader: XCTestCase {
-  func testShouldContainLinkInfoForAppropriateEndPoint() {
-    var url = "https://api.github.com/users/dduan/repos?page=1&per_page=10"
-    if let token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"] {
-      url = url+"&access_token=\(token)"
+@Suite(.tags(.network), .requiresNetwork)
+struct LinkHeader {
+  static let githubToken = ProcessInfo.processInfo.environment["GITHUB_TOKEN"]
 
-      let r = Just.get(url)
+  @Test(.enabled(if: LinkHeader.githubToken != nil, "GITHUB_TOKEN is not set"))
+  func `Should contain link info for appropriate endpoint`() {
+    let r = Just.get("https://api.github.com/users/dduan/repos?page=1&per_page=10",
+      headers: ["Authorization": "Bearer \(Self.githubToken ?? "")"])
 
-      XCTAssertTrue(r.ok)
-      XCTAssertNotNil(r.links)
-      XCTAssertNotNil(r.links["next"])
-      XCTAssertNotNil(r.links["last"])
-      XCTAssertNotNil(r.links["next"]?["url"])
-      XCTAssertNotNil(r.links["last"]?["url"])
-    }
+    #expect(r.ok)
+    #expect(r.links["next"]?["url"] != nil)
+    #expect(r.links["last"]?["url"] != nil)
   }
 }
 
 
-final class Configurations: XCTestCase {
-  func testSendingDefaultHeadersWhenAnyIsSpecified() {
+@Suite(.tags(.network), .requiresNetwork)
+struct Configurations {
+  @Test func `Sending default headers when any is specified`() throws {
     let sessionDefaults = JustSessionDefaults(headers: ["Authorization": "WUT"])
     let session = JustOf<HTTP>(defaults: sessionDefaults)
     let r = session.post("http://httpbin.org/post")
-    XCTAssertTrue(r.ok)
-    XCTAssertNotNil(r.json)
-    if let data = r.json as? [String: Any] {
-      XCTAssertNotNil(data["headers"])
-      if let headersInData = data["headers"] as? [String: String] {
-        XCTAssertNotNil(headersInData["Authorization"])
-        if let authorization = headersInData["Authorization"] {
-          XCTAssertEqual(authorization, "WUT")
-        }
-      }
-    }
+    #expect(r.ok)
+    let data = try #require(r.json as? [String: Any])
+    let headersInData = try #require(data["headers"] as? [String: String])
+    #expect(headersInData["Authorization"] == "WUT")
   }
 }

@@ -84,14 +84,14 @@ let statusCodeDescriptions = [
   510: "not extended",
 ]
 
-public enum HTTPFile {
+public enum HTTPFile: Sendable {
   case url(URL, String?) // URL to a file, mimetype
   case data(String, Foundation.Data, String?) // filename, data, mimetype
   case text(String?, String, String?) // filename, text, mimetype
 }
 
 // Supported request types
-public enum HTTPMethod: String {
+public enum HTTPMethod: String, Sendable {
   case delete = "DELETE"
   case get = "GET"
   case head = "HEAD"
@@ -108,7 +108,7 @@ extension URLResponse {
   }
 }
 
-public protocol URLComponentsConvertible {
+public protocol URLComponentsConvertible: Sendable {
   var urlComponents: URLComponents? { get }
 }
 
@@ -179,6 +179,8 @@ public final class HTTPResult : NSObject {
     self.task = task
   }
 
+  /// Parsed from `content` on every access - read it once into a local. Not cached: `content` and
+  /// `JSONReadingOptions` are mutable. For typed results decode `content` with `JSONDecoder`.
   public var json: Any? {
     return content.flatMap {
       try? JSONSerialization.jsonObject(with: $0, options: JSONReadingOptions)
@@ -232,6 +234,10 @@ public final class HTTPResult : NSObject {
       // although a link without a rel is valid, there's no way to reference it.
       if linkComponents.count > 1 {
         let url = linkComponents.first!
+        // `<url>`: anything shorter than two characters is not a link (would index out of bounds)
+        guard url.count >= 2 else {
+          return
+        }
         let start = url.index(url.startIndex, offsetBy: 1)
         let end = url.index(url.endIndex, offsetBy: -1)
         let urlRange = start..<end
@@ -338,10 +344,11 @@ public struct CaseInsensitiveDictionary<Key: Hashable, Value>: Collection,
 
 typealias TaskID = Int
 public typealias Credentials = (username: String, password: String)
-public typealias TaskProgressHandler = (HTTPProgress) -> Void
-typealias TaskCompletionHandler = (HTTPResult) -> Void
+/// Called on the session's delegate queue.
+public typealias TaskProgressHandler = @Sendable (HTTPProgress) -> Void
+public typealias TaskCompletionHandler = @Sendable (sending HTTPResult) -> Void
 
-struct TaskConfiguration {
+struct TaskConfiguration: Sendable {
   let credential: Credentials?
   let redirects: Bool
   let originalRequest: URLRequest?
@@ -350,7 +357,7 @@ struct TaskConfiguration {
   let completionHandler: TaskCompletionHandler?
 }
 
-public struct JustSessionDefaults {
+public struct JustSessionDefaults: Sendable {
   public var JSONReadingOptions: JSONSerialization.ReadingOptions
   public var JSONWritingOptions: JSONSerialization.WritingOptions
   public var headers: [String: String]
@@ -364,7 +371,8 @@ public struct JustSessionDefaults {
     JSONWritingOptions: JSONSerialization.WritingOptions =
       JSONSerialization.WritingOptions(rawValue: 0),
     headers: [String: String] = [:],
-    multipartBoundary: String = "Ju5tH77P15Aw350m3",
+    // random per defaults instance: a fixed boundary could occur inside the uploaded data
+    multipartBoundary: String = "Just-\(UUID().uuidString)",
     credentialPersistence: URLCredential.Persistence = .forSession,
     encoding: String.Encoding = String.Encoding.utf8,
     cachePolicy: NSURLRequest.CachePolicy = .reloadIgnoringLocalCacheData)
@@ -380,8 +388,8 @@ public struct JustSessionDefaults {
 }
 
 
-public struct HTTPProgress {
-  public enum `Type` {
+public struct HTTPProgress: Sendable {
+  public enum `Type`: Sendable {
     case upload
     case download
   }
@@ -390,14 +398,20 @@ public struct HTTPProgress {
   public let bytesProcessed: Int64
   public let bytesExpectedToProcess: Int64
   public var chunk: Data?
+  /// Share of `bytesExpectedToProcess`. Size unknown (`bytesExpectedToProcess` is
+  /// `NSURLSessionTransferSizeUnknown`, -1) or zero: 0 - check `bytesExpectedToProcess` for that, not `percent`.
   public var percent: Float {
+    guard bytesExpectedToProcess > 0 else {
+      return 0
+    }
     return Float(bytesProcessed) / Float(bytesExpectedToProcess)
   }
 }
 
 let errorDomain = "net.justhttp.Just"
 
-public protocol JustAdaptor {
+/// `Sendable`: the `async` request runs off the caller's actor (`@concurrent`) and uses the adaptor there.
+public protocol JustAdaptor: Sendable {
   func request(
     _ method: HTTPMethod,
     url: URLComponentsConvertible,
@@ -413,16 +427,18 @@ public protocol JustAdaptor {
     urlQuery: String?,
     requestBody: Data?,
     asyncProgressHandler: TaskProgressHandler?,
-    asyncCompletionHandler: ((HTTPResult) -> Void)?
+    asyncCompletionHandler: TaskCompletionHandler?
     ) -> HTTPResult
     
-    @available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
+    /// Off the caller's actor: building the request (multipart body, reading `.url` files) is synchronous. Parameters
+    /// are `Sendable` - checked by the compiler, unlike `[String: Any]` of the synchronous API.
+    @concurrent
     func request(
         _ method: HTTPMethod,
         url: URLComponentsConvertible,
-        params: [String: Any],
-        data: [String: Any],
-        json: Any?,
+        params: [String: any Sendable],
+        data: [String: any Sendable],
+        json: (any Sendable)?,
         headers: [String: String],
         files: [String: HTTPFile],
         auth: Credentials?,
@@ -432,17 +448,24 @@ public protocol JustAdaptor {
         urlQuery: String?,
         requestBody: Data?,
         asyncProgressHandler: TaskProgressHandler?
-    ) async throws -> HTTPResult
+    ) async throws -> sending HTTPResult
 
   init(session: URLSession?, defaults: JustSessionDefaults?)
 }
 
-public struct JustOf<Adaptor: JustAdaptor> {
+public struct JustOf<Adaptor: JustAdaptor>: Sendable {
   let adaptor: Adaptor
   public init(session: URLSession? = nil,
               defaults: JustSessionDefaults? = nil)
   {
     adaptor = Adaptor(session: session, defaults: defaults)
+  }
+}
+
+extension JustOf where Adaptor == HTTP {
+  /// See `HTTP.invalidate(cancellingTasks:)`: opt-in release of the session of a short-lived client.
+  public func invalidate(cancellingTasks: Bool = false) {
+    adaptor.invalidate(cancellingTasks: cancellingTasks)
   }
 }
 
@@ -464,7 +487,7 @@ extension JustOf {
     urlQuery: String? = nil,
     requestBody: Data? = nil,
     asyncProgressHandler: (TaskProgressHandler)? = nil,
-    asyncCompletionHandler: ((HTTPResult) -> Void)? = nil
+    asyncCompletionHandler: TaskCompletionHandler? = nil
     ) -> HTTPResult {
     return adaptor.request(
       method,
@@ -500,7 +523,7 @@ extension JustOf {
     urlQuery: String? = nil,
     requestBody: Data? = nil,
     asyncProgressHandler: (TaskProgressHandler)? = nil,
-    asyncCompletionHandler: ((HTTPResult) -> Void)? = nil
+    asyncCompletionHandler: TaskCompletionHandler? = nil
     ) -> HTTPResult {
 
     return adaptor.request(
@@ -537,7 +560,7 @@ extension JustOf {
     urlQuery: String? = nil,
     requestBody: Data? = nil,
     asyncProgressHandler: (TaskProgressHandler)? = nil,
-    asyncCompletionHandler: ((HTTPResult) -> Void)? = nil
+    asyncCompletionHandler: TaskCompletionHandler? = nil
     ) -> HTTPResult {
 
     return adaptor.request(
@@ -574,7 +597,7 @@ extension JustOf {
     urlQuery: String? = nil,
     requestBody: Data? = nil,
     asyncProgressHandler: (TaskProgressHandler)? = nil,
-    asyncCompletionHandler: ((HTTPResult) -> Void)? = nil
+    asyncCompletionHandler: TaskCompletionHandler? = nil
     ) -> HTTPResult {
 
     return adaptor.request(
@@ -611,7 +634,7 @@ extension JustOf {
     urlQuery: String? = nil,
     requestBody: Data? = nil,
     asyncProgressHandler: (TaskProgressHandler)? = nil,
-    asyncCompletionHandler: ((HTTPResult) -> Void)? = nil
+    asyncCompletionHandler: TaskCompletionHandler? = nil
     ) -> HTTPResult {
     return adaptor.request(
       .options,
@@ -647,7 +670,7 @@ extension JustOf {
     urlQuery: String? = nil,
     requestBody: Data? = nil,
     asyncProgressHandler: (TaskProgressHandler)? = nil,
-    asyncCompletionHandler: ((HTTPResult) -> Void)? = nil
+    asyncCompletionHandler: TaskCompletionHandler? = nil
     ) -> HTTPResult {
 
     return adaptor.request(
@@ -684,7 +707,7 @@ extension JustOf {
     urlQuery: String? = nil,
     requestBody: Data? = nil,
     asyncProgressHandler: (TaskProgressHandler)? = nil,
-    asyncCompletionHandler: ((HTTPResult) -> Void)? = nil
+    asyncCompletionHandler: TaskCompletionHandler? = nil
     ) -> HTTPResult {
 
     return adaptor.request(
@@ -721,7 +744,7 @@ extension JustOf {
     urlQuery: String? = nil,
     requestBody: Data? = nil,
     asyncProgressHandler: (TaskProgressHandler)? = nil,
-    asyncCompletionHandler: ((HTTPResult) -> Void)? = nil
+    asyncCompletionHandler: TaskCompletionHandler? = nil
     ) -> HTTPResult {
 
     return adaptor.request(
@@ -744,36 +767,62 @@ extension JustOf {
   }
 }
 
-public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor {
+/// `@unchecked Sendable`: `session` is set once in `init` (its delegate is `self`, hence after `super.init`) and never
+/// changes; task configurations are guarded by a lock (`Locked`).
+public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor, @unchecked Sendable {
 
+  /// - Parameter session: its `configuration` is used (proxy, cookies, cache, timeouts, `protocolClasses`...). The
+  ///   session itself is not: a session's delegate cannot be replaced, so its callbacks would never reach `HTTP` and
+  ///   requests would never complete (as before 0.10.0).
   public init(session: URLSession? = nil,
     defaults: JustSessionDefaults? = nil)
   {
+    self.defaults = defaults ?? JustSessionDefaults()
     super.init()
-    if let initialSession = session {
-      self.session = initialSession
-    } else {
-      self.session = URLSession(configuration: URLSessionConfiguration.default,
-        delegate: self, delegateQueue: nil)
-    }
-
-    if let initialDefaults = defaults {
-      self.defaults = initialDefaults
-    } else {
-      self.defaults = JustSessionDefaults()
-    }
+    self.session = URLSession(configuration: session?.configuration ?? URLSessionConfiguration.default,
+      delegate: self, delegateQueue: nil)
   }
 
-  var taskConfigs = JustThreadSafeDictionary<TaskID,TaskConfiguration>()
-  var defaults: JustSessionDefaults!
-  var session: URLSession!
-  var invalidURLError = NSError(
+  /// Task configurations by `taskIdentifier`. Response data is appended in place (`withLock`); previously every chunk
+  /// copied the whole accumulated response (O(n²) for large responses).
+  let taskConfigs = Locked<[TaskID: TaskConfiguration]>([:])
+  let defaults: JustSessionDefaults
+  private(set) var session: URLSession!
+  /// `invalidate` was called: new tasks are not created (a task on an invalidated session traps)
+  let isInvalidated = Locked(false)
+  let invalidURLError = NSError(
     domain: errorDomain,
     code: 0,
     userInfo: [NSLocalizedDescriptionKey: "[Just] URL is invalid"]
   )
 
-  var syncResultAccessError = NSError(
+  let invalidatedSessionError = NSError(
+    domain: errorDomain,
+    code: 2,
+    userInfo: [NSLocalizedDescriptionKey: "[Just] The session is invalidated"]
+  )
+
+  /// Opt-in release of the session. A `URLSession` keeps a strong reference to its delegate (this `HTTP`) until it
+  /// is invalidated: fine for a long-lived shared client such as `Just`, a leak when many short-lived clients are
+  /// created - call this when done with one. Afterwards requests fail with `invalidatedSessionError`.
+  /// - Parameter cancellingTasks: cancel running tasks (`invalidateAndCancel`) instead of letting them finish
+  ///   (`finishTasksAndInvalidate`).
+  public func invalidate(cancellingTasks: Bool = false) {
+    let wasInvalidated = isInvalidated.withLock { isInvalidated in
+      defer { isInvalidated = true }
+      return isInvalidated
+    }
+    guard !wasInvalidated else {
+      return
+    }
+    if cancellingTasks {
+      session.invalidateAndCancel()
+    } else {
+      session.finishTasksAndInvalidate()
+    }
+  }
+
+  let syncResultAccessError = NSError(
     domain: errorDomain,
     code: 1,
     userInfo: [
@@ -812,14 +861,40 @@ public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor {
     return (components.map { "\($0)=\($1)" }).joined(separator: "&")
   }
 
+  /// Characters left unescaped in a query: `urlQueryAllowed` minus reserved ones. Built once, not per parameter.
+  static let queryValueAllowed: CharacterSet = {
+    var reserved = CharacterSet.urlQueryAllowed
+    reserved.remove(charactersIn: ": #[]@!$&'()*+, ;=")
+    return reserved
+  }()
+
+  /// `urlQuery` is already encoded: `%XX` escapes and reserved characters are kept; a `%` without two hex digits and
+  /// characters not allowed in a query (spaces...) are encoded - otherwise `URLComponents.percentEncodedQuery` traps.
+  static func encodeRawQuery(_ query: String) -> String {
+    var escaped = ""
+    var index = query.startIndex
+    while index < query.endIndex {
+      let character = query[index]
+      if character == "%" {
+        let digits = query[query.index(after: index)...].prefix(2)
+        let isEscape = digits.count == 2 && digits.allSatisfy { $0.isASCII && $0.isHexDigit }
+        escaped += isEscape ? "%" : "%25"
+      } else {
+        escaped.append(character)
+      }
+      index = query.index(after: index)
+    }
+    return escaped.addingPercentEncoding(withAllowedCharacters: rawQueryAllowed) ?? ""
+  }
+
+  static let rawQueryAllowed: CharacterSet = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "%"))
+
   func percentEncodeString(_ originalObject: Any) -> String {
     if originalObject is NSNull {
       return "null"
     } else {
-      var reserved = CharacterSet.urlQueryAllowed
-      reserved.remove(charactersIn: ": #[]@!$&'()*+, ;=")
       return String(describing: originalObject)
-        .addingPercentEncoding(withAllowedCharacters: reserved) ?? ""
+        .addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? ""
     }
   }
 
@@ -828,8 +903,24 @@ public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor {
     -> URLSessionDataTask?
   {
     let task = session.dataTask(with: request)
-    taskConfigs[task.taskIdentifier] = configuration
+    taskConfigs.withLock { $0[task.taskIdentifier] = configuration }
     return task
+  }
+
+  /// Quoted value of a `Content-Disposition` header: `"`, CR and LF in a field / file name would break out of the
+  /// header (injecting headers and body parts).
+  func quotedHeaderValue(_ value: String) -> String {
+    return value
+      .replacingOccurrences(of: "\"", with: "%22")
+      .replacingOccurrences(of: "\r", with: "%0D")
+      .replacingOccurrences(of: "\n", with: "%0A")
+  }
+
+  /// Unquoted header value (MIME type): CR and LF removed - they would end the header line
+  func headerLineValue(_ value: String) -> String {
+    return value
+      .replacingOccurrences(of: "\r", with: "")
+      .replacingOccurrences(of: "\n", with: "")
   }
 
   func synthesizeMultipartBody(_ data: [String: Any], files: [String: HTTPFile])
@@ -841,7 +932,7 @@ public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor {
     for (k, v) in data {
       let valueToSend: Any = v is NSNull ? "null" : v
       body.append(boundary)
-      body.append("Content-Disposition: form-data; name=\"\(k)\"\r\n\r\n"
+      body.append("Content-Disposition: form-data; name=\"\(quotedHeaderValue(k))\"\r\n\r\n"
         .data(using: defaults.encoding)!)
       body.append("\(valueToSend)\r\n".data(using: defaults.encoding)!)
     }
@@ -872,14 +963,14 @@ public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor {
       if let content = partContent {
         let dispose: String
         if let filename = partFilename {
-          dispose = "Content-Disposition: form-data; name=\"\(k)\"; filename=\"\(filename)\"\r\n"
+          dispose = "Content-Disposition: form-data; name=\"\(quotedHeaderValue(k))\"; filename=\"\(quotedHeaderValue(filename))\"\r\n"
         } else {
-          dispose = "Content-Disposition: form-data; name=\"\(k)\"\r\n"
+          dispose = "Content-Disposition: form-data; name=\"\(quotedHeaderValue(k))\"\r\n"
         }
         body.append(dispose.data(using: defaults.encoding)!)
         if let type = partMimetype {
           body.append(
-            "Content-Type: \(type)\r\n\r\n".data(using: defaults.encoding)!)
+            "Content-Type: \(headerLineValue(type))\r\n\r\n".data(using: defaults.encoding)!)
         } else {
           body.append("\r\n".data(using: defaults.encoding)!)
         }
@@ -910,7 +1001,14 @@ public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor {
     requestBody: Data?
     ) -> URLRequest? {
     if var urlComponents = url.urlComponents {
-      let queryString = query(params)
+      // query: the URL's own one, then `urlQuery` (already encoded, kept as is; characters not allowed in a query
+      // are encoded), then `params`. Previously `urlQuery` was ignored and `params` replaced the URL's query.
+      let queryParts = [
+        urlComponents.percentEncodedQuery,
+        urlQuery.map(Self.encodeRawQuery),
+        query(params),
+      ]
+      let queryString = queryParts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "&")
 
       if queryString.count > 0 {
         urlComponents.percentEncodedQuery = queryString
@@ -992,12 +1090,15 @@ public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor {
     urlQuery: String?,
     requestBody: Data?,
     asyncProgressHandler: TaskProgressHandler?,
-    asyncCompletionHandler: ((HTTPResult) -> Void)?) -> HTTPResult {
+    asyncCompletionHandler: TaskCompletionHandler?) -> HTTPResult {
 
     let isSynchronous = asyncCompletionHandler == nil
     let semaphore = DispatchSemaphore(value: 0)
-    var requestResult: HTTPResult = HTTPResult(data: nil, response: nil,
+    let requestResult: HTTPResult = HTTPResult(data: nil, response: nil,
       error: syncResultAccessError, task: nil)
+    // synchronous request: the result comes from the delegate queue; after a timeout it may be read while the
+    // delegate writes it - hence the lock
+    let syncResult = SyncResult()
 
     let caseInsensitiveHeaders = CaseInsensitiveDictionary<String, String>(
       dictionary: headers)
@@ -1006,12 +1107,10 @@ public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor {
       files: files, auth: auth, timeout: timeout, urlQuery: urlQuery,
       requestBody: requestBody) else
     {
-      let erronousResult = HTTPResult(data: nil, response: nil,
-        error: invalidURLError, task: nil)
       if let handler = asyncCompletionHandler {
-        handler(erronousResult)
+        handler(HTTPResult(data: nil, response: nil, error: invalidURLError, task: nil))
       }
-      return erronousResult
+      return HTTPResult(data: nil, response: nil, error: invalidURLError, task: nil)
     }
     addCookies(request.url!, newCookies: cookies)
     let config = TaskConfiguration(
@@ -1023,26 +1122,29 @@ public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor {
     { result in
       if let handler = asyncCompletionHandler {
         handler(result)
-      }
-      if isSynchronous {
-        requestResult = result
+      } else {
+        syncResult.store(result)
         semaphore.signal()
       }
     }
 
-    let task = makeTask(request, configuration: config)
-    requestResult.task = task
-    if let task {
-      task.resume()
+    // checked and created under one lock: `invalidate` cannot slip in between
+    guard let task = isInvalidated.withLock({ $0 ? nil : makeTask(request, configuration: config) }) else {
+      if let handler = asyncCompletionHandler {
+        handler(HTTPResult(data: nil, response: nil, error: invalidatedSessionError, task: nil))
+      }
+      return HTTPResult(data: nil, response: nil, error: invalidatedSessionError, task: nil)
     }
+    requestResult.task = task
+    task.resume()
 
     if isSynchronous {
       let timeout = timeout.flatMap { DispatchTime.now() + $0 }
         ?? DispatchTime.distantFuture
       if semaphore.wait(timeout: timeout) == .timedOut {
-          task?.cancel()
+          task.cancel()
       }
-      return requestResult
+      return syncResult.take() ?? requestResult
     }
     return requestResult
   }
@@ -1068,25 +1170,26 @@ extension HTTP: URLSessionTaskDelegate, URLSessionDataDelegate {
     completionHandler: @escaping (URLSession.AuthChallengeDisposition,
       URLCredential?) -> Void)
     {
-    var endCredential: URLCredential? = nil
-
-    if let taskConfig = taskConfigs[task.taskIdentifier],
-       let credential = taskConfig.credential
+    // username / password only for HTTP authentication, not for server trust or proxy challenges
+    let httpAuthMethods = [
+      NSURLAuthenticationMethodHTTPBasic,
+      NSURLAuthenticationMethodHTTPDigest,
+      NSURLAuthenticationMethodDefault,
+    ]
+    if httpAuthMethods.contains(challenge.protectionSpace.authenticationMethod),
+       challenge.previousFailureCount == 0,
+       let credential = taskConfigs.withLock({ $0[task.taskIdentifier]?.credential })
     {
-      if !(challenge.previousFailureCount > 0) {
-        endCredential = URLCredential(
-          user: credential.0,
-          password: credential.1,
-          persistence: self.defaults.credentialPersistence
-        )
-      }
+      completionHandler(.useCredential, URLCredential(
+        user: credential.0,
+        password: credential.1,
+        persistence: self.defaults.credentialPersistence
+      ))
+      return
     }
-
-    if endCredential == nil, let trust = challenge.protectionSpace.serverTrust {
-      completionHandler(.useCredential, URLCredential(trust: trust))
-    } else {
-      completionHandler(.useCredential, endCredential)
-    }
+    // Server trust and everything else: default system handling. Previously a `serverTrust` challenge was answered
+    // with `.useCredential` and an unevaluated trust, accepting any certificate (MITM).
+    completionHandler(.performDefaultHandling, nil)
   }
 
   public func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -1094,7 +1197,7 @@ extension HTTP: URLSessionTaskDelegate, URLSessionDataDelegate {
     newRequest request: URLRequest,
     completionHandler: @escaping (URLRequest?) -> Void)
   {
-    if let allowRedirects = taskConfigs[task.taskIdentifier]?.redirects {
+    if let allowRedirects = taskConfigs.withLock({ $0[task.taskIdentifier]?.redirects }) {
       if !allowRedirects {
         completionHandler(nil)
         return
@@ -1109,7 +1212,7 @@ extension HTTP: URLSessionTaskDelegate, URLSessionDataDelegate {
     didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
     totalBytesExpectedToSend: Int64)
   {
-    if let handler = taskConfigs[task.taskIdentifier]?.progressHandler {
+    if let handler = taskConfigs.withLock({ $0[task.taskIdentifier]?.progressHandler }) {
       handler(
         HTTPProgress(
           type: .upload,
@@ -1124,7 +1227,7 @@ extension HTTP: URLSessionTaskDelegate, URLSessionDataDelegate {
   public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
     didReceive data: Data)
   {
-    if let handler = taskConfigs[dataTask.taskIdentifier]?.progressHandler {
+    if let handler = taskConfigs.withLock({ $0[dataTask.taskIdentifier]?.progressHandler }) {
       handler(
         HTTPProgress(
           type: .download,
@@ -1134,16 +1237,14 @@ extension HTTP: URLSessionTaskDelegate, URLSessionDataDelegate {
         )
       )
     }
-//    if taskConfigs[dataTask.taskIdentifier]?.data != nil {
-//      taskConfigs[dataTask.taskIdentifier]?.data.append(data)
-//    }
-    taskConfigs[dataTask.taskIdentifier]?.data.append(data)
+    // in place, without copying the accumulated response
+    taskConfigs.withLock { $0[dataTask.taskIdentifier]?.data.append(data) }
   }
 
   public func urlSession(_ session: URLSession, task: URLSessionTask,
     didCompleteWithError error: Error?)
   {
-    if let config = taskConfigs[task.taskIdentifier],
+    if let config = taskConfigs.withLock({ $0.removeValue(forKey: task.taskIdentifier) }),
        let handler = config.completionHandler
     {
       let result = HTTPResult(
@@ -1156,69 +1257,43 @@ extension HTTP: URLSessionTaskDelegate, URLSessionDataDelegate {
       result.encoding = self.defaults.encoding
       handler(result)
     }
-    taskConfigs.removeValue(forKey: task.taskIdentifier)
   }
 }
 
-class JustThreadSafeDictionary<V: Hashable,T>: Collection {
+/// Result of a synchronous request: stored by the delegate queue, taken by the waiting thread (after the signal, or
+/// after a timeout while the delegate may write concurrently). `@unchecked`: all state is guarded by `lock`; the
+/// `HTTPResult` is handed over (`sending`) and not touched by the delegate afterwards.
+final class SyncResult: @unchecked Sendable {
+  private let lock = NSLock()
+  private var result: HTTPResult?
 
-  private var dictionary: [V: T]
-  private let concurrentQueue = DispatchQueue(label: "just.thread.safe.dictionary", attributes: .concurrent)
-  var startIndex: Dictionary<V, T>.Index {
-    self.concurrentQueue.sync {
-      return self.dictionary.startIndex
-    }
+  func store(_ result: sending HTTPResult) {
+    lock.lock()
+    defer { lock.unlock() }
+    self.result = result
   }
 
-  var endIndex: Dictionary<V, T>.Index {
-    self.concurrentQueue.sync {
-      return self.dictionary.endIndex
-    }
+  func take() -> HTTPResult? {
+    lock.lock()
+    defer { lock.unlock() }
+    return result.take()
+  }
+}
+
+/// Value guarded by a lock, used like `Mutex` (which needs iOS 18 / macOS 15 - above the package's minimum).
+/// `withLock` mutates the value in place. `@unchecked`: the value is only accessed under `lock`.
+final class Locked<Value>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: Value
+
+  init(_ value: Value) {
+    self.value = value
   }
 
-  init(dict: [V: T] = [V:T]()) {
-    self.dictionary = dict
-  }
-
-  // this is because it is an apple protocol method
-  // swiftlint:disable identifier_name
-  func index(after i: Dictionary<V, T>.Index) -> Dictionary<V, T>.Index {
-    self.concurrentQueue.sync {
-      return self.dictionary.index(after: i)
-    }
-  }
-
-  // swiftlint:enable identifier_name
-  subscript(key: V) -> T? {
-    set(newValue) {
-      self.concurrentQueue.async(flags: .barrier) {[weak self] in
-        self?.dictionary[key] = newValue
-      }
-    }
-    get {
-      self.concurrentQueue.sync {
-        return self.dictionary[key]
-      }
-    }
-  }
-
-  // has implicity get
-  subscript(index: Dictionary<V, T>.Index) -> Dictionary<V, T>.Element {
-    self.concurrentQueue.sync {
-      return self.dictionary[index]
-    }
-  }
-
-  func removeValue(forKey key: V) {
-    self.concurrentQueue.async(flags: .barrier) {[weak self] in
-      self?.dictionary.removeValue(forKey: key)
-    }
-  }
-
-  func removeAll() {
-    self.concurrentQueue.async(flags: .barrier) {[weak self] in
-      self?.dictionary.removeAll()
-    }
+  func withLock<Result>(_ body: (inout Value) throws -> Result) rethrows -> Result {
+    lock.lock()
+    defer { lock.unlock() }
+    return try body(&value)
   }
 }
 

@@ -1,8 +1,3 @@
-![Supported Flatform](https://img.shields.io/cocoapods/p/Just.svg)
-[![CocoaPods](https://img.shields.io/cocoapods/v/Just.svg)](https://cocoapods.org/pods/Just)
-[![Carthage compatible](https://img.shields.io/badge/Carthage-compatible-4BC51D.svg?style=flat)](https://github.com/Carthage/Carthage)
-[![Build Status](https://travis-ci.org/dduan/Just.svg?branch=master)](https://travis-ci.org/dduan/Just)
-
 <img src="https://raw.githubusercontent.com/dduan/Just/master/Docs/IconMasked.png" width="280" height="280">
 
 Just is a client-side HTTP library inspired by [python-requests][] - HTTP for Humans.
@@ -42,7 +37,7 @@ The next example shows how to upload a file along with some data:
 let r = Just.post(
     "http://justiceleauge.org/member/register",
     data: ["username": "barryallen", "password":"ReverseF1ashSucks"],
-    files: ["profile_photo": .url(fileURLWithPath:"flash.jpeg", nil)]
+    files: ["profile_photo": .url(URL(fileURLWithPath: "flash.jpeg"), nil)]
 )
 
 if r.ok { /* success! */ }
@@ -55,10 +50,11 @@ Here's the same example done asynchronously:
 Just.post(
     "http://justiceleauge.org/member/register",
     data: ["username": "barryallen", "password":"ReverseF1ashSucks"],
-    files: ["profile_photo": .url(fileURLWithPath:"flash.jpeg", nil)]
-) { r in
-    if r.ok { /* success! */ }
-}
+    files: ["profile_photo": .url(URL(fileURLWithPath: "flash.jpeg"), nil)],
+    asyncCompletionHandler: { r in
+        if r.ok { /* success! */ }
+    }
+)
 
 ```
 
@@ -76,76 +72,60 @@ Read *Getting Started* [on the web][starting link] or
 
 #  Install
 
-Here are some ways to leverage Just.
-
-## Xcode
-
-Add `https://github.com/dduan/Just.git` the usual way.
+Requirements: Swift 6.4 (Xcode 27), iOS 15 / macOS 12 / tvOS 15 / watchOS 9 / visionOS 1.
 
 ## Swift Package Manager
 
 Add the following to your `dependencies`:
 
 ```swift
-.package(url: "https://github.com/dduan/Just.git",  from: "0.8.0")
+.package(url: "https://github.com/v-ksenofontov/Just.git", from: "0.10.0")
 ```
 
-… and `"Just"` to your target dependencies.
+… and `"Just"` to your target dependencies. In Xcode: *File → Add Package Dependencies…* with the same URL.
 
-## Carthage
+CocoaPods, Carthage and the Xcode project are no longer supported (since 0.10.0) - Swift Package Manager only.
 
-Include the following in your Cartfile:
+## Concurrency
 
-    github "dduan/Just"
+- The package is built in the Swift 6 language mode with `NonisolatedNonsendingByDefault`. The `async` request of
+  an adaptor is `@concurrent`: building it (multipart body, reading `.url` files) never runs on the caller's actor.
+  Its `params` / `data` / `json` are `Sendable` (checked by the compiler); the synchronous API keeps `[String: Any]`.
+- `asyncCompletionHandler` and `asyncProgressHandler` are `@Sendable`: they are called on the session's delegate
+  queue. The completion handler receives the result as `sending`.
+- Cancelling the `Task` of an `async` request cancels the underlying `URLSessionTask`.
+- A `URLSession` keeps its delegate alive until it is invalidated. The shared `Just` lives for the whole app; if you
+  create short-lived clients, release them with `invalidate()` (`JustOf<HTTP>` / `HTTP`).
 
-Just includes dynamic framework targets for both iOS and OS X.
+## Migrating to 0.10.0
 
-## CocoaPods
-
-The usual way:
-
-    platform :ios, '8.0'
-    use_frameworks!
-
-    target 'MyApp' do
-      pod 'Just'
-    end
-
-## Manual
-
-Drop `Just.xcodeproj` into your project navigator. Under the *General* tab of
-your project settings, use the plus sign to add `Just.framework` to
-*Linked Framework and Libraries*. Make sure to include the correct version
-for your target's platform.
-
-It's also common to add Just as a git submodule to your projects repository:
-
-    cd path/to/your/project
-    git submodule add https://github.com/dduan/Just.git
-
-
-## Source File
-
-Put `Just.swift` directly into your project. Alternately, put it in the
-*Sources* folder of a playground. (The latter makes a fun way to explore the
-web.)
-
-
-[Carthage]: https://github.com/Carthage/Carthage "Carthage"
+| Change | What to do |
+|---|---|
+| Swift 6.4 tools, iOS 15 / macOS 12 / tvOS 15 / watchOS 9 / visionOS 1 | update Xcode / deployment targets |
+| `Just-Static` / `Just-Dynamic` products removed | depend on `Just` (SwiftPM picks the linkage) |
+| CocoaPods / Carthage / `Just.xcodeproj` removed | use Swift Package Manager |
+| `asyncProgressHandler` and `asyncCompletionHandler` are `@Sendable` | in the Swift 6 language mode they cannot capture mutable state: hop to your actor (`Task { @MainActor in ... }`) or use a lock |
+| `async` API: `params` / `data` are `[String: any Sendable]`, `json` is `(any Sendable)?`; `URLComponentsConvertible` is `Sendable` | literals work as is; values typed `[String: Any]` need a `Sendable` type (heterogeneous arrays: `[1, "b"] as [any Sendable]`) |
+| `JustAdaptor` (custom adaptors) is `Sendable`; the `async` requirement is `@concurrent`, takes the `Sendable` parameters above and returns `sending HTTPResult`; `asyncCompletionHandler` is `TaskCompletionHandler?` | make the adaptor `Sendable`, update the signatures |
+| server trust is evaluated by the system (was: any certificate accepted) | servers need a valid certificate; for a local debug server install and trust its certificate |
+| `urlQuery` is used (was ignored); the URL's own query is kept when `params` are given (was replaced) | check requests that pass both a query in the URL and `params` |
+| `session:` passed to `init` lends its `configuration`; the session itself is not used (its delegate cannot be replaced - requests never completed) | configure the session through `URLSessionConfiguration`; a delegate of your own is not called |
+| multipart boundary is random by default | set `JustSessionDefaults.multipartBoundary` if you need a fixed one |
+| `HTTPProgress.percent` is 0 when the size is unknown (was negative / NaN) | check `bytesExpectedToProcess` for an unknown size |
 
 
 # Contribute
 
 Pull requests are welcome. Here are some tips for code contributors:
 
-Work in `Just.xcworkspace`.
+Open `Package.swift` in Xcode or run `swift test` (`make test`). Tests use Swift Testing. Reproducible ones run
+without the network: requests are answered by `StubURLProtocol` - `make test-offline` (`JUST_SKIP_NETWORK=1`).
+Integration tests talk to httpbin.org (tag `network`).
 
-The tests for link headers relies on Github APIs, which has a low per-hour
-limit. To overcome this, you can edit the Xcode build schemes and add
-[environment variables][XcodeEnvVar]  `GITHUB_TOKEN`. Learn more about
+The test for link headers relies on Github APIs, which has a low per-hour
+limit: it runs only with the [environment variable][XcodeEnvVar] `GITHUB_TOKEN`
+(set it in the Xcode scheme or before `swift test`). Learn more about
 personal tokens [here][GithubToken].
-
-For Xcode rebels, checkout `Makefile`.
 
 HTML documentation pages are generated by literate programmin tool [docco][]
 
