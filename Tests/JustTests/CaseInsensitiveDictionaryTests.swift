@@ -6,71 +6,68 @@
 //  Copyright © 2016 JustHTTP. All rights reserved.
 //
 
-import XCTest
+import Testing
 import Just
 
-final class CaseInsensitiveDictionaryTests: XCTestCase {
-    func testInitWithDictionaryLiteral() {
+struct CaseInsensitiveDictionaryTests {
+    @Test func `Init with dictionary literal`() {
         let d: CaseInsensitiveDictionary = ["a": 1]
-        XCTAssertNotNil(d["a"])
+        #expect(d["a"] != nil)
     }
 
-    func testInitWithDictionary() {
+    @Test func `Init with dictionary`() {
         let d = CaseInsensitiveDictionary(dictionary: ["a": 1])
-        XCTAssertNotNil(d["a"])
-        XCTAssertEqual(d["a"], 1)
+        #expect(d["a"] == 1)
     }
 
-    func testInsertingNewValueViaSubscript() {
+    @Test func `Inserting new value via subscript`() {
         var d: CaseInsensitiveDictionary<String, Int> = [:]
-        XCTAssertNil(d["a"])
+        #expect(d["a"] == nil)
         d["a"] = 1
-        XCTAssertEqual(d["a"], 1)
+        #expect(d["a"] == 1)
     }
 
-    func testRetainAllValueFromInitAfterMutation() {
+    @Test func `Retain all values from init after mutation`() {
         var d = CaseInsensitiveDictionary(dictionary: ["a": 1])
-        XCTAssertEqual(d["a"], 1)
+        #expect(d["a"] == 1)
         d["b"] = 2
-        XCTAssertEqual(d["a"], 1)
-        XCTAssertEqual(d["b"], 2)
+        #expect(d["a"] == 1)
+        #expect(d["b"] == 2)
     }
 
-    func testRetainAllValueFromLiteralAfterMutation() {
+    @Test func `Retain all values from literal after mutation`() {
         var d: CaseInsensitiveDictionary = ["a": 1]
-        XCTAssertEqual(d["a"], 1)
+        #expect(d["a"] == 1)
         d["b"] = 2
-        XCTAssertEqual(d["a"], 1)
-        XCTAssertEqual(d["b"], 2)
+        #expect(d["a"] == 1)
+        #expect(d["b"] == 2)
     }
 
-    func testMutatingCopyDoesNotMutateTheOriginal() {
+    @Test func `Mutating copy does not mutate the original`() {
         let d0: CaseInsensitiveDictionary = ["a": 1]
         var d1 = d0
         d1["a"] = 2
-        XCTAssertEqual(d0["a"], 1)
-        XCTAssertEqual(d1["a"], 2)
+        #expect(d0["a"] == 1)
+        #expect(d1["a"] == 2)
     }
 
-    func testMutatingOriginalDoesNotMutateTheCopy() {
+    @Test func `Mutating original does not mutate the copy`() {
         var d0: CaseInsensitiveDictionary = ["a": 1]
         let d1 = d0
         d0["a"] = 2
-        XCTAssertEqual(d0["a"], 2)
-        XCTAssertEqual(d1["a"], 1)
+        #expect(d0["a"] == 2)
+        #expect(d1["a"] == 1)
     }
 
-    func testValueCasesAreKept() {
+    @Test func `Value cases are kept`() {
         let d: CaseInsensitiveDictionary = ["a": "aAaA", "b": "bbBb"]
-        XCTAssertEqual(d["a"], "aAaA")
-        XCTAssertEqual(d["b"], "bbBb")
+        #expect(d["a"] == "aAaA")
+        #expect(d["b"] == "bbBb")
     }
 
-    func testCaseInsensitivityForKeys() {
+    @Test(arguments: ["aAaA", "aaaa", "AAAA", "AaAa"])
+    func `Case insensitivity for keys`(key: String) {
         let d: CaseInsensitiveDictionary = ["aAaA": "a"]
-        XCTAssertEqual(d["aAaA"], "a")
-        XCTAssertEqual(d["aaaa"], "a")
-        XCTAssertEqual(d["AAAA"], "a")
-        XCTAssertEqual(d["AaAa"], "a")
+        #expect(d[key] == "a")
     }
 }

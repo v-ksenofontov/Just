@@ -1,34 +1,13 @@
-all : clean test-macOS
+all : clean test
 
 docs : playground html
 
-test: test-iOS test-macOS test-tvOS test-swiftpm
-
-test-iOS:
-	set -o pipefail && \
-		xcodebuild \
-		-project Just.xcodeproj \
-		-scheme Just \
-		-destination "name=iPhone X" \
-		test
-
-test-macOS:
-	set -o pipefail && \
-		xcodebuild \
-		-project Just.xcodeproj \
-		-scheme Just \
-		test
-
-test-tvOS:
-	set -o pipefail && \
-		xcodebuild \
-		-project Just.xcodeproj \
-		-scheme Just \
-		-destination "name=Apple TV" \
-		test
-
-test-swiftpm:
+test:
 	swift test
+
+# without network tests (tag `network`)
+test-offline:
+	JUST_SKIP_NETWORK=1 swift test
 
 playground:
 	@mkdir -p Docs/QuickStart.playground/Sources
@@ -40,5 +19,4 @@ html :
 	mv Docs/html/Docs/QuickStart.playground/Contents.html Docs/html/QuickStart.html
 
 clean :
-	@xcodebuild clean
-	@rm -rf build
+	@rm -rf .build
