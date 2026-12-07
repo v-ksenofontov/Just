@@ -48,6 +48,25 @@ struct JustOfflineTests {
     #expect((error as? URLError)?.code == .cancelled)
   }
 
+  @Test(arguments: [
+    (ArrayEncoding.brackets, "a%5B%5D=1&a%5B%5D=2"),
+    (.noBrackets, "a=1&a=2"),
+    (.indexInBrackets, "a%5B0%5D=1&a%5B1%5D=2"),
+  ])
+  func `Array encoding in query and form body`(encoding: ArrayEncoding, expected: String) throws {
+    let http = HTTP(defaults: JustSessionDefaults(arrayEncoding: encoding))
+    let request = try #require(http.synthesizeRequest(
+      .post, url: "https://example.com", params: ["a": [1, 2]], data: ["a": [1, 2]], json: nil, headers: [:],
+      files: [:], auth: nil, timeout: nil, urlQuery: nil, requestBody: nil
+    ))
+    #expect(request.url?.query(percentEncoded: true) == expected)
+    #expect(request.httpBody.map { String(decoding: $0, as: UTF8.self) } == expected)
+  }
+
+  @Test func `Arrays repeat the key by default`() {
+    #expect(query("https://example.com", params: ["a": [1, 2]]) == "a=1&a=2")
+  }
+
   @Test func `Multipart boundary is random by default`() {
     #expect(JustSessionDefaults().multipartBoundary != JustSessionDefaults().multipartBoundary)
   }

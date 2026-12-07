@@ -357,6 +357,26 @@ struct TaskConfiguration: Sendable {
   let completionHandler: TaskCompletionHandler?
 }
 
+/// How arrays are written in a query and a form body (`x-www-form-urlencoded`). It depends on the server (as
+/// `URLEncoding.ArrayEncoding` in Alamofire); a repeated key is understood by every server.
+public enum ArrayEncoding: Sendable {
+  /// `key=1&key=2` - the default: OpenAPI (`form` + `explode`), RFC 6570, `URLSearchParams`; Go, Node, Python, Java,
+  /// ASP.NET
+  case noBrackets
+  /// `key[]=1&key[]=2` - PHP / Laravel, Ruby on Rails, Express (`qs`); a literal `key[]` for Go and Python
+  case brackets
+  /// `key[0]=1&key[1]=2`
+  case indexInBrackets
+
+  func key(_ key: String, index: Int) -> String {
+    switch self {
+    case .brackets: return "\(key)[]"
+    case .noBrackets: return key
+    case .indexInBrackets: return "\(key)[\(index)]"
+    }
+  }
+}
+
 public struct JustSessionDefaults: Sendable {
   public var JSONReadingOptions: JSONSerialization.ReadingOptions
   public var JSONWritingOptions: JSONSerialization.WritingOptions
@@ -365,6 +385,8 @@ public struct JustSessionDefaults: Sendable {
   public var credentialPersistence: URLCredential.Persistence
   public var encoding: String.Encoding
   public var cachePolicy: NSURLRequest.CachePolicy
+  /// Arrays in a query and a form body, `.noBrackets` by default
+  public var arrayEncoding: ArrayEncoding
   public init(
     JSONReadingOptions: JSONSerialization.ReadingOptions =
       JSONSerialization.ReadingOptions(rawValue: 0),
@@ -375,7 +397,8 @@ public struct JustSessionDefaults: Sendable {
     multipartBoundary: String = "Just-\(UUID().uuidString)",
     credentialPersistence: URLCredential.Persistence = .forSession,
     encoding: String.Encoding = String.Encoding.utf8,
-    cachePolicy: NSURLRequest.CachePolicy = .reloadIgnoringLocalCacheData)
+    cachePolicy: NSURLRequest.CachePolicy = .reloadIgnoringLocalCacheData,
+    arrayEncoding: ArrayEncoding = .noBrackets)
   {
     self.JSONReadingOptions = JSONReadingOptions
     self.JSONWritingOptions = JSONWritingOptions
@@ -384,6 +407,7 @@ public struct JustSessionDefaults: Sendable {
     self.encoding = encoding
     self.credentialPersistence = credentialPersistence
     self.cachePolicy = cachePolicy
+    self.arrayEncoding = arrayEncoding
   }
 }
 
@@ -838,9 +862,8 @@ public final class HTTP: NSObject, URLSessionDelegate, JustAdaptor, @unchecked S
         components += queryComponents("\(key)[\(nestedKey)]", value)
       }
     } else if let array = value as? [Any] {
-      for value in array {
-        //components += queryComponents("\(key)", value)
-        components += queryComponents("\(key)[]", value) //VK: fix move.ru api
+      for (index, value) in array.enumerated() {
+        components += queryComponents(defaults.arrayEncoding.key(key, index: index), value)
       }
     } else {
       components.append((

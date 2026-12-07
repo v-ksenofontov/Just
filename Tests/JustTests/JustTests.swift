@@ -3,7 +3,7 @@ import Testing
 import Just
 import os
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct JustQueryStringTests {
   @available(macOS 13.0, iOS 16.0, watchOS 9.0, tvOS 16.0, *) // OSAllocatedUnfairLock
   @Test func `Downloading a file reports progress`() async throws {
@@ -30,6 +30,14 @@ struct JustQueryStringTests {
     #expect(array == ["1", "2"])
   }
 
+  @Test func `Send compound query string with brackets`() throws {
+    let just = JustOf<HTTP>(defaults: JustSessionDefaults(arrayEncoding: .brackets))
+    let r = just.get("http://httpbin.org/get", params: ["a": [1, 2]])
+    let json = try #require(r.json as? [String: Any])
+    let args = try #require(json["args"] as? [String: Any])
+    #expect(args["a[]"] as? [String] == ["1", "2"])
+  }
+
   @Test func `Send simple query string with POST`() throws {
     let r = Just.post("http://httpbin.org/post", params: ["a": 1])
     let jsonData = try #require(r.json as? [String: Any])
@@ -47,7 +55,7 @@ struct JustQueryStringTests {
 }
 
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct JustSimpleRequestTests {
   @Test(arguments: [
     (HTTPMethod.delete, "http://httpbin.org/delete"),
@@ -65,7 +73,7 @@ struct JustSimpleRequestTests {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct JustSendURLQueryAsHTTPBody {
   @Test func `Add form header when body is in URL format`() throws {
     let r = Just.post("http://httpbin.org/post", data: ["a": 1])
@@ -90,7 +98,7 @@ struct JustSendURLQueryAsHTTPBody {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct JustRedirections {
   @Test func `Redirect by default`() {
     let r = Just.get("http://httpbin.org/redirect/2")
@@ -125,7 +133,7 @@ struct JustRedirections {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct JustSendingJSON {
   @Test func `No JSON header if no JSON is supplied`() throws {
     let r = Just.post("http://httpbin.org/post", data: ["A": "a"])
@@ -170,7 +178,7 @@ struct JustSendingJSON {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct JustSendingFiles {
   private var elonPhotoURL: URL {
     URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("elon.jpg")
@@ -302,7 +310,7 @@ struct JustSendingFiles {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct Result {
   @Test func `Result should contain URL from response`() {
     let targetURLString = "http://httpbin.org/get"
@@ -327,7 +335,7 @@ struct Result {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct SendingHeader {
   @Test func `Accepting empty headers`() {
     #expect(Just.get("http://httpbin.org/get", headers: [: ]).ok)
@@ -362,7 +370,7 @@ struct SendingHeader {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct BasicAuthentication {
   @Test func `Failing at a challenge when auth is missing`() {
     let r = Just.get("http://httpbin.org/basic-auth/dan/pass")
@@ -387,7 +395,7 @@ struct BasicAuthentication {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct DigestAuthentication {
   @Test func `Failing at a challenge when auth is missing`() {
     let r = Just.get("http://httpbin.org/digest-auth/auth/dan/pass")
@@ -413,7 +421,7 @@ struct DigestAuthentication {
 }
 
 /// Serialized: both tests use the shared cookie storage
-@Suite(.tags(.network), .requiresNetwork, .serialized)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime, .serialized)
 struct Cookies {
   @Test func `Cookies from response`() throws {
     let r = Just.get("http://httpbin.org/cookies/set/test/just",
@@ -432,7 +440,7 @@ struct Cookies {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct RequestMethods {
   @Test(arguments: [
     (HTTPMethod.options, "http://httpbin.org/get"),
@@ -448,7 +456,7 @@ struct RequestMethods {
   }
 }
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct Timeout {
   @Test func `Timeout when request takes longer`() {
     #expect(!Just.get("http://httpbin.org/delay/10", timeout: 0.2).ok)
@@ -460,7 +468,7 @@ struct Timeout {
 }
 
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct LinkHeader {
   static let githubToken = ProcessInfo.processInfo.environment["GITHUB_TOKEN"]
 
@@ -476,7 +484,7 @@ struct LinkHeader {
 }
 
 
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct Configurations {
   @Test func `Sending default headers when any is specified`() throws {
     let sessionDefaults = JustSessionDefaults(headers: ["Authorization": "WUT"])

@@ -58,10 +58,60 @@ Just.post(
 
 ```
 
-Use Swift Concurrency
+Use Swift Concurrency. The request is built and sent off the caller's actor, so awaiting it from the main actor
+does not block the UI:
 
 ```swift
 let r = try await Just.get("http://httpbin.org/get", params: ["a": 1])
+```
+
+Decode a response:
+
+```swift
+struct Repo: Decodable, Sendable {
+    let name: String
+}
+
+func loadRepos() async throws -> [Repo] {
+    let r = try await Just.get("https://api.github.com/users/dduan/repos", params: ["per_page": 10])
+    guard r.ok, let data = r.content else {
+        throw URLError(.badServerResponse)
+    }
+    return try JSONDecoder().decode([Repo].self, from: data)
+}
+```
+
+Upload with progress - the handler is `@Sendable` and runs on the session's queue, hop to your actor to update state:
+
+```swift
+@MainActor @Observable
+final class UploadModel {
+    var progress: Float = 0
+
+    func upload(_ photo: URL) async throws -> Bool {
+        let r = try await Just.post(
+            "https://httpbin.org/post",
+            files: ["photo": .url(photo, "image/jpeg")],
+            asyncProgressHandler: { [weak self] p in
+                guard p.type == .upload else { return }
+                Task { @MainActor in self?.progress = p.percent }
+            }
+        )
+        return r.ok
+    }
+}
+```
+
+Requests in parallel and cancellation - cancelling the `Task` cancels the request (`URLError.cancelled` in `error`):
+
+```swift
+async let tags = Just.get("https://httpbin.org/get", params: ["ids": [1, 2, 3]]) // ?ids=1&ids=2&ids=3
+async let found = Just.get("https://httpbin.org/get", params: ["q": "lamp"])
+let (tagsResult, foundResult) = try await (tags, found)
+
+let task = Task { try await Just.get("https://httpbin.org/delay/10").error }
+task.cancel()
+let isCancelled = (try await task.value as? URLError)?.code == .cancelled // true
 ```
 
 Read *Getting Started* [on the web][starting link] or
@@ -79,7 +129,7 @@ Requirements: Swift 6.4 (Xcode 27), iOS 15 / macOS 12 / tvOS 15 / watchOS 9 / vi
 Add the following to your `dependencies`:
 
 ```swift
-.package(url: "https://github.com/v-ksenofontov/Just.git", from: "0.10.0")
+.package(url: "https://github.com/v-ksenofontov/Just.git", from: "0.11.0")
 ```
 
 … and `"Just"` to your target dependencies. In Xcode: *File → Add Package Dependencies…* with the same URL.
@@ -96,6 +146,28 @@ CocoaPods, Carthage and the Xcode project are no longer supported (since 0.10.0)
 - Cancelling the `Task` of an `async` request cancels the underlying `URLSessionTask`.
 - A `URLSession` keeps its delegate alive until it is invalidated. The shared `Just` lives for the whole app; if you
   create short-lived clients, release them with `invalidate()` (`JustOf<HTTP>` / `HTTP`).
+
+## Arrays in a query and a form body
+
+Arrays depend on the server. By default the key is repeated (`ids=1&ids=2`) - as OpenAPI (`form` + `explode`),
+RFC 6570 and `URLSearchParams`, understood by every server. Choose another format per session:
+
+```swift
+let just = JustOf<HTTP>(defaults: JustSessionDefaults(arrayEncoding: .brackets))
+just.get("https://example.com/items", params: ["ids": [1, 2]]) // ?ids[]=1&ids[]=2
+```
+
+| `ArrayEncoding` | Result | Servers |
+|---|---|---|
+| `.noBrackets` (default) | `ids=1&ids=2` | Go, Node (`URLSearchParams`, Express), Django / FastAPI, Spring, ASP.NET Core |
+| `.brackets` | `ids[]=1&ids[]=2` | PHP / Laravel, Ruby on Rails, Express (`qs`) |
+| `.indexInBrackets` | `ids[0]=1&ids[1]=2` | servers that expect indices |
+
+## Migrating to 0.11.0
+
+| Change | What to do |
+|---|---|
+| arrays in a query and a form body repeat the key (`ids=1&ids=2`), 0.10.0 and the fork before it sent `ids[]=1&ids[]=2` | PHP / Rails servers: `JustSessionDefaults(arrayEncoding: .brackets)` |
 
 ## Migrating to 0.10.0
 
