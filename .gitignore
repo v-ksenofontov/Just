@@ -20,3 +20,4 @@ DerivedData
 Docs/QuickStart.playground/Sources/Just.swift
 Docs/html
 .build
+.swiftpm/

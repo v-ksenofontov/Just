@@ -11,7 +11,7 @@ import Testing
 import Just
 
 /// Cancellation and timing - `JustStubTests` (no network; fakeresponder.com is no longer reliable)
-@Suite(.tags(.network), .requiresNetwork)
+@Suite(.tags(.network), .requiresNetwork, .oneNetworkTestAtATime)
 struct JustAsyncTests {
 
     @Test func `Send simple query string with GET`() async throws {
